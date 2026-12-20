@@ -50,10 +50,16 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 <span class="msg" id="s1msg"></span></div>
 <div id="blankBox"></div></div>
 
-<div class="card"><h2>② 企业：上传体系文件与记录</h2>
-<input type="file" id="evFiles" multiple>
-<div style="margin-top:10px"><button class="ghost" onclick="uploadEvidence()">上传材料</button>
-<button onclick="submitEvidence()">点击提交</button><span class="msg" id="s2msg"></span></div></div>
+<div class="card"><h2>② 企业：选择体系文件夹</h2>
+<p style="font-size:12px;color:#6B7280;margin:0 0 10px">选择整个体系文件夹后自动导入并提交，不需要逐个上传文件；也可直接填本机文件夹路径，由服务端直接读取。</p>
+<div class="row"><div style="flex:0"><button onclick="pickFolderBtn()">选择体系文件夹</button></div>
+<div><span class="msg" id="folderInfo">未选择文件夹</span></div></div>
+<input type="file" id="evFolderPick" webkitdirectory directory multiple style="display:none" onchange="pickFolder()">
+<label>或输入本机体系文件夹路径（服务端直接读取，零上传）</label>
+<div class="row"><div><input type="text" id="evFolder" value="examples/docs"></div>
+<div style="flex:0"><button class="ghost" onclick="loadExample()">载入示例</button>
+<button onclick="importFolder()">导入文件夹并提交</button></div></div>
+<span class="msg" id="s2msg"></span></div>
 
 <div class="card"><h2>③ 生成与结果展示</h2>
 <button onclick="generate()">LLM 自动生成检查表</button><span class="msg" id="s3msg"></span>
@@ -84,14 +90,28 @@ async function confirmBlank(pidArg){
  const j=await api("/api/step1/confirm",{token:token,project_id:pidArg||pid,adjustments:rows});
  show("s1msg","已确认，启用 "+j.enabled+" 条条款");document.getElementById("confirmMsg").textContent="✓ 已确认";
  }catch(e){document.getElementById("confirmMsg").textContent="失败："+e.message;}}
-async function uploadEvidence(){
- try{const fs=[...document.getElementById("evFiles").files];if(!fs.length)throw new Error("请选择文件");
- const files=[];for(const f of fs){files.push({name:f.name,base64:await b64(f)});}
+function pickFolderBtn(){document.getElementById("evFolderPick").click();}
+function loadExample(){document.getElementById("evFolder").value="examples/docs";
+ show("s2msg","已填入示例路径，点「导入文件夹并提交」即可");}
+async function pickFolder(){
+ try{const fs=[...document.getElementById("evFolderPick").files];
+ if(!fs.length)throw new Error("请选择体系文件夹");
+ const folder=fs[0].webkitRelativePath.split("/")[0];
+ const files=[];
+ for(const f of fs){if(/\\.(md|txt|json|csv|docx)$/i.test(f.name))
+   files.push({name:f.webkitRelativePath,base64:await b64(f)});}
+ if(!files.length)throw new Error("所选文件夹内没有可读取的体系文件");
+ document.getElementById("folderInfo").textContent="已选文件夹："+folder+"（"+files.length+" 个文件）";
+ show("s2msg","正在导入 "+folder+" …");
  const j=await api("/api/step2/evidence",{token:token,project_id:pid,files:files});
- show("s2msg","已上传 "+j.added+" 份，当前共 "+j.total+" 份（制度 "+j.systems+" / 记录 "+j.records+"）");
+ await api("/api/step2/submit",{token:token,project_id:pid});
+ show("s2msg","已导入 "+folder+"："+j.added+" 份（制度 "+j.systems+" / 记录 "+j.records+"），已提交");
  }catch(e){show("s2msg","失败："+e.message);}}
-async function submitEvidence(){try{await api("/api/step2/submit",{token:token,project_id:pid});
- show("s2msg","材料已提交，等待 LLM 生成");}catch(e){show("s2msg","失败："+e.message);}}
+async function importFolder(){
+ try{const folder=document.getElementById("evFolder").value.trim();
+ const j=await api("/api/step2/folder",{token:token,project_id:pid,folder:folder});
+ show("s2msg","已从 "+folder+" 导入 "+j.added+" 份（制度 "+j.systems+" / 记录 "+j.records+"），已提交");
+ }catch(e){show("s2msg","失败："+e.message);}}
 async function generate(){try{const j=await api("/api/step3/generate",{token:token,project_id:pid});
  const box=document.getElementById("resultBox");box.style.display="block";
  box.innerHTML="<p><span class='badge'>生成 "+j.stats.total+" 条 · "+

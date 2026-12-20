@@ -155,5 +155,26 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(json.loads(raw)["state"], "completed")
 
 
+    def test_09_folder_import(self):
+        """企业选择本机体系文件夹：服务端直接读取并自动提交，无需逐个上传。"""
+        _, j = self.project("文件夹导入")
+        pid = j["project_id"]
+        rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
+                for c in self.system.get_project(pid).template.clauses]
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
+        folder = os.path.join(ROOT, "examples", "docs")
+        st, r = self.post("/api/step2/folder", {"token": self.e, "project_id": pid, "folder": folder})
+        self.assertEqual(st, 200)
+        self.assertEqual(r["added"], 11)
+        self.assertEqual(r["systems"], 5)
+        self.assertEqual(r["records"], 6)
+        self.assertEqual(r["state"], "submitted")
+        # 已自动提交，重复提交应被状态机拒绝
+        self.assertGreaterEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[0], 400)
+        # 非法目录应明确报错
+        self.assertGreaterEqual(self.post("/api/step2/folder",
+                                          {"token": self.e, "project_id": pid, "folder": "不存在的目录"})[0], 400)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

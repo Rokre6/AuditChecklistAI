@@ -8,7 +8,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from .blank_generator import BlankChecklistGenerator
+from .readers import DataReader
 from .web_pages import INDEX_HTML
 from .workflow import AuditSystem
 
@@ -121,6 +121,26 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 return self._send({"added": len(added), "total": len(p.evidence),
                                    "systems": sum(1 for d in p.evidence if d.kind == "制度"),
                                    "records": sum(1 for d in p.evidence if d.kind == "记录")})
+            if path == "/api/step2/folder":
+                # 企业选择本机体系文件夹：服务端直接读取目录，无需逐个上传文件
+                folder = body.get("folder", "")
+                if not folder or not os.path.isdir(folder):
+                    return self._send({"error": f"体系文件夹不存在：{folder}"}, 400)
+                payloads = []
+                for fn in sorted(os.listdir(folder)):
+                    fp = os.path.join(folder, fn)
+                    if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
+                        payloads.append({"name": fn, "text": DataReader.read_text(fp)})
+                if not payloads:
+                    return self._send({"error": "文件夹内没有可读取的体系文件（.md/.txt/.docx/.json/.csv）"}, 400)
+                s.step2_add_evidence(token, body["project_id"], payloads)
+                p = s.step2_submit(token, body["project_id"])
+                return self._send({
+                    "folder": folder, "added": len(payloads), "total": len(p.evidence),
+                    "systems": sum(1 for d in p.evidence if d.kind == "制度"),
+                    "records": sum(1 for d in p.evidence if d.kind == "记录"),
+                    "state": p.state,
+                })
             if path == "/api/step2/submit":
                 p = s.step2_submit(token, body["project_id"])
                 return self._send({"state": p.state, "evidence": len(p.evidence)})
