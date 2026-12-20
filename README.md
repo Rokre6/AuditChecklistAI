@@ -14,7 +14,7 @@ python run_demo.py --all      # 两个模板各跑一遍，验证「适用于任
 # 2) 启动 Web 应用（浏览器访问 http://127.0.0.1:8765）
 python app.py
 
-# 3) 运行单元测试（38 项）
+# 3) 运行单元测试（46 项）
 python -m unittest discover -s tests -v
 ```
 
@@ -51,7 +51,7 @@ AuditChecklistAI/
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 38 项 unittest 用例
+├── tests/                   # 46 项 unittest 用例
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -69,7 +69,7 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 38 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 46 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、两类账号操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 
@@ -84,4 +84,4 @@ AuditChecklistAI/
 
 **可访问 URL**：https://github.com/Rokre6/AuditChecklistAI
 
-本仓库采用 `main` 分支，共 9 次语义化提交（初始化 → 模型与解析 → 空白检查表 → LLM 核心算法 → 导出/校验/流程 → Web 与实例 → 38 项单测 → 模板与示例数据 → 完整文档），可用 `git log --oneline` 查看设计演进。后续改动执行 `git add -A && git commit -m "..." && git push` 即可。
+本仓库采用 `main` 分支，按功能模块分阶段语义化提交（初始化 → 模型与解析 → 空白检查表 → LLM 核心算法 → 导出/校验/流程 → Web 与实例 → 单元测试 → 模板与示例数据 → 完整文档 → Web 安全与边界修复），可用 `git log --oneline` 查看设计演进。后续改动执行 `git add -A && git commit -m "..." && git push` 即可。
