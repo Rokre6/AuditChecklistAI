@@ -17,7 +17,7 @@ python run_demo.py --standard-pdf "D:/标准.pdf"   # 第一步改用 PDF 标准
 set AUDIT_LLM_API_KEY=sk-你的百炼Key   # CMD；Git Bash 用 export DASHSCOPE_API_KEY=sk-...
 python app.py                          # 不设密钥也能用离线引擎完整跑通
 
-# 3) 运行单元测试（112 项）
+# 3) 运行单元测试（115 项）
 python -m unittest discover -s tests -v
 ```
 
@@ -27,17 +27,18 @@ python -m unittest discover -s tests -v
 
 **默认端点**：`https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`（北京地域，OpenAI 兼容模式）。百炼一个端点同时托管 Qwen / DeepSeek / GLM 系列，最适合课程演示。
 
-| 模型 ID | 说明 | 百炼端点下 |
+**下拉中的远端模型名与百炼端点 `recommended` 完全一致**（v1.5.2 起），不再保留与真实名不符、选中必然 400 的课程指定 ID。
+
+| 模型 ID（★ 推荐） | 说明 | 百炼端点下 |
 | --- | --- | --- |
-| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash（课程指定） | ✅ 真实名一致，推荐 |
-| `qwen3.8-flash` | Qwen 3.8 Flash（百炼真实名） | ✅ 推荐 |
-| `glm-5.3` | GLM 5.3（百炼托管） | ✅ 推荐 |
-| `Qwen-3.8-flash` | 通义千问 3.8 Flash（课程指定 ID） | ⚠ 与真实名大小写/连字符不符，选中会 400 降级 |
-| `hy4-flash` | 腾讯混元 HY4 Flash（课程指定 ID） | ⚠ 百炼未托管，需改端点 |
-| `GLM-5.3-flash` | 智谱 GLM 5.3 Flash（课程指定 ID） | ⚠ 与真实名不符，选中会 400 降级 |
+| ★ `deepseek-v4.1-flash` | DeepSeek V4.1 Flash | ✅ 真实名一致 |
+| ★ `qwen3.8-flash` | Qwen 3.8 Flash | ✅ 真实名一致 |
+| ★ `glm-5.3` | GLM 5.3 | ✅ 真实名一致 |
 | `rule-based-offline` | 离线规则引擎（默认，无需密钥，结果可复现） | ✅ 始终可用 |
 
-**只需一个密钥**：`set AUDIT_LLM_API_KEY=sk-你的百炼Key`（CMD）或 `export DASHSCOPE_API_KEY=sk-...`（Git Bash），然后重启 `python app.py`。`/api/models` 的 `endpoint_configured` 变 `true`、`recommended` 给出推荐模型，第三步 `provider` 显示 `openai-compatible:<模型ID>` 即真实调通。
+**只需一个密钥**：`set AUDIT_LLM_API_KEY=sk-你的百炼Key`（CMD）或 `export DASHSCOPE_API_KEY=sk-...`（Git Bash），然后重启 `python app.py`。`/api/models` 的 `endpoint_configured` 变 `true`、`recommended` 给出上面 3 个模型，第三步 `provider` 显示 `openai-compatible:<模型ID>` 即真实调通。
+
+课程要求里出现的 `Qwen-3.8-flash` / `hy4-flash` / `GLM-5.3-flash` 是展示用 ID，与百炼真实名不符，已从目录移除；如确有对应厂商端点，可切换 `AUDIT_LLM_API_URL` 并用 `AUDIT_LLM_EXTRA_MODELS` 追加该端点真实支持的模型名。
 
 `AUDIT_LLM_API_URL` 可切换到 DeepSeek / 智谱 / 腾讯混元 / 任意 OpenAI 兼容端点；`AUDIT_LLM_EXTRA_MODELS=模型A,模型B` 可扩展下拉。百炼端点会自动附加 `enable_thinking=false`（Qwen3.8 系列默认开启思考，JSON Object 模式需非思考模式），其它端点不附加。模型目录由 `auditcheck/llm/catalog.py` 维护，`GET /api/models` 返回目录、默认端点、推荐模型与可用状态。
 
@@ -120,7 +121,7 @@ AuditChecklistAI/
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 112 项 unittest 用例（含账号/PDF/暂存/百炼端点/Web API 专项）
+├── tests/                   # 115 项 unittest 用例（含账号/PDF/暂存/百炼端点/Web API 专项）
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -138,7 +139,7 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 112 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 115 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、注册/登录/找回操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 

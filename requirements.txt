@@ -6,8 +6,9 @@
 # - 可选 LLM：urllib.request（OpenAI 兼容接口，未配置则自动降级到离线规则引擎）
 #
 # 第三步可在界面下拉选择模型（auditcheck/llm/catalog.py 维护目录）：
-#   deepseek-v4.1-flash / Qwen-3.8-flash / hy4-flash / GLM-5.3-flash
+#   名称与百炼端点推荐完全一致：deepseek-v4.1-flash / qwen3.8-flash / glm-5.3
 #   rule-based-offline（默认，无需密钥，结果可复现）
+#   ★ 标记即 recommended；与真实名不符的课程展示 ID 已移除
 #
 # 如需让远端模型真正生效，只需设置一个密钥，无需安装任何包：
 #   AUDIT_LLM_API_KEY=<百炼 API Key>       # 或用百炼官方名 DASHSCOPE_API_KEY

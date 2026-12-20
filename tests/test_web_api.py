@@ -200,8 +200,12 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(st, 200)
         j = json.loads(raw)
         ids = [m["id"] for m in j["models"]]
-        for mid in ("deepseek-v4.1-flash", "Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash"):
+        for mid in ("deepseek-v4.1-flash", "qwen3.8-flash", "glm-5.3"):
             self.assertIn(mid, ids)
+        for old in ("Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash"):
+            self.assertNotIn(old, ids)
+        self.assertEqual([m["id"] for m in j["models"] if not m["offline"]],
+                         j["recommended"])
         self.assertEqual(j["default"], "rule-based-offline")
         _, pj = self.project("模型选择")
         pid = pj["project_id"]
@@ -212,6 +216,10 @@ class TestWebAPI(unittest.TestCase):
                                         "folder": os.path.join(ROOT, "examples", "docs")})
         self.assertGreaterEqual(self.post("/api/step3/generate",
                                           {"token": self.a, "project_id": pid, "model": "../../evil"})[0], 400)
+        # 旧课程 ID 与百炼推荐名不一致，已从目录移除，同样被白名单拒绝
+        self.assertGreaterEqual(self.post("/api/step3/generate",
+                                          {"token": self.a, "project_id": pid,
+                                           "model": "hy4-flash"})[0], 400)
         st, r = self.post("/api/step3/generate",
                           {"token": self.a, "project_id": pid, "model": "deepseek-v4.1-flash"})
         self.assertEqual(st, 200)

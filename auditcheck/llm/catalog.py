@@ -5,9 +5,10 @@
   * 模型目录与调用代码解耦，新增模型只需改 DEFAULT_MODELS 或环境变量
     AUDIT_LLM_EXTRA_MODELS（逗号分隔），无需改动任何业务模块；
   * 所有远端模型统一走 OpenAI 兼容 /chat/completions 接口，差异只在 model 字段；
-  * 未配置 AUDIT_LLM_API_URL / AUDIT_LLM_API_KEY 时仍可「选择」远端模型，
-    由 ClauseAnalyzer 捕获异常后降级到离线规则引擎并写入 degradation 原因，
-    保证无密钥环境也能完整复现系统全流程。
+  * 默认端点为阿里云百炼，目录中的远端模型名与百炼推荐名 BAILIAN_MODELS
+    完全一致，保证「界面里能选的」就是「端点真实能调的」，不出现选中必降级项；
+  * 未配置密钥时仍可「选择」远端模型，由 ClauseAnalyzer 捕获异常后降级到
+    离线规则引擎并写入 degradation 原因，保证无密钥环境也能完整复现系统全流程。
 """
 
 import os
@@ -17,22 +18,18 @@ from .openai_compatible import (OpenAICompatibleProvider, resolved_api_key,
 from .rule_based import RuleBasedProvider
 
 OFFLINE_MODEL = "rule-based-offline"
+
+# 百炼端点（OpenAI 兼容模式）推荐的真实模型名；目录 ID 以此为准
 BAILIAN_MODELS = ("deepseek-v4.1-flash", "qwen3.8-flash", "glm-5.3")
 
 # id 即传给 OpenAI 兼容接口的 model 值；offline=True 表示本地可复现引擎
 DEFAULT_MODELS = [
-    {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash（百炼托管，真实名一致）",
-     "vendor": "DeepSeek / 百炼", "offline": False},
-    {"id": "Qwen-3.8-flash", "name": "Qwen 3.8 Flash（课程指定 ID）",
-     "vendor": "通义千问", "offline": False},
-    {"id": "hy4-flash", "name": "Hunyuan HY4 Flash",
-     "vendor": "腾讯混元", "offline": False},
-    {"id": "GLM-5.3-flash", "name": "GLM 5.3 Flash（课程指定 ID）",
-     "vendor": "智谱 GLM", "offline": False},
-    {"id": "qwen3.8-flash", "name": "Qwen 3.8 Flash（百炼真实名，推荐）",
-     "vendor": "阿里云百炼", "offline": False},
-    {"id": "glm-5.3", "name": "GLM 5.3（百炼托管，推荐）",
-     "vendor": "阿里云百炼", "offline": False},
+    {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash（百炼推荐）",
+     "vendor": "阿里云百炼 / DeepSeek", "offline": False},
+    {"id": "qwen3.8-flash", "name": "Qwen 3.8 Flash（百炼推荐）",
+     "vendor": "阿里云百炼 / 通义千问", "offline": False},
+    {"id": "glm-5.3", "name": "GLM 5.3（百炼推荐）",
+     "vendor": "阿里云百炼 / 智谱 GLM", "offline": False},
     {"id": OFFLINE_MODEL, "name": "离线规则引擎（无需密钥，结果可复现）",
      "vendor": "本地", "offline": True},
 ]
@@ -53,12 +50,15 @@ def model_catalog():
             known.add(mid)
     url = resolved_api_url()
     configured = bool(resolved_api_key())
+    bailian = "dashscope" in url
     for m in items:
         m["configured"] = True if m["offline"] else configured
+        # 前端据此给推荐项加「★」标记；自定义/其它端点追加的模型不算推荐
+        m["recommended"] = bailian and not m["offline"] and m["id"] in BAILIAN_MODELS
     return {"models": items, "default": OFFLINE_MODEL,
             "endpoint_configured": configured, "api_url": url,
-            "endpoint": "bailian" if "dashscope" in url else "custom",
-            "recommended": list(BAILIAN_MODELS) if "dashscope" in url else []}
+            "endpoint": "bailian" if bailian else "custom",
+            "recommended": list(BAILIAN_MODELS) if bailian else []}
 
 
 def is_known_model(model):

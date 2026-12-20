@@ -58,7 +58,8 @@ class OpenAICompatibleProvider(BaseLLMProvider):
     def __init__(self, api_url=None, api_key=None, model=None, timeout=20):
         self.api_url = api_url or resolved_api_url()
         self.api_key = api_key or resolved_api_key()
-        self.model = model or os.getenv("AUDIT_LLM_MODEL", "gpt-4o-mini")
+        # 默认值也用百炼推荐真实名，避免未传 model 时落到端点不存在的模型
+        self.model = model or os.getenv("AUDIT_LLM_MODEL", "qwen3.8-flash")
         self.timeout = timeout
 
     @property

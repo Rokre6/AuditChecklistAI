@@ -9,8 +9,9 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from auditcheck.analyzer import ClauseAnalyzer
-from auditcheck.llm import (BaseLLMProvider, EvidenceRetriever, OpenAICompatibleProvider,
-                           RuleBasedProvider, is_known_model, model_catalog, resolve_provider)
+from auditcheck.llm import (BAILIAN_MODELS, OFFLINE_MODEL, BaseLLMProvider,
+                           EvidenceRetriever, OpenAICompatibleProvider, RuleBasedProvider,
+                           is_known_model, model_catalog, resolve_provider)
 from auditcheck.llm.rule_based import split_sentences
 from auditcheck.models import Clause, EvidenceDoc
 from auditcheck.readers import DataReader, DocxTemplateParser
@@ -153,11 +154,33 @@ class TestMaterialDrivenGeneration(unittest.TestCase):
 
 class TestModelCatalog(unittest.TestCase):
     def test_required_models_present(self):
-        ids = [m["id"] for m in model_catalog()["models"]]
-        for mid in ("deepseek-v4.1-flash", "Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash"):
+        """目录中的远端模型名必须与百炼端点推荐名完全一致（v1.5.2）。"""
+        cat = model_catalog()
+        ids = [m["id"] for m in cat["models"]]
+        remote = [m["id"] for m in cat["models"] if not m["offline"]]
+        self.assertEqual(tuple(remote), BAILIAN_MODELS)
+        self.assertEqual(remote, cat["recommended"])
+        for mid in BAILIAN_MODELS:
             self.assertIn(mid, ids)
             self.assertTrue(is_known_model(mid))
-        self.assertIn("rule-based-offline", ids)
+        self.assertIn(OFFLINE_MODEL, ids)
+
+    def test_course_ids_not_in_catalog(self):
+        """与百炼真实名不符的课程指定 ID 已从目录移除，选中会被白名单拒绝。"""
+        ids = [m["id"] for m in model_catalog()["models"]]
+        for old in ("Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash", "gpt-4o-mini"):
+            self.assertNotIn(old, ids)
+            self.assertFalse(is_known_model(old))
+            with self.assertRaises(ValueError):
+                resolve_provider(old)
+
+    def test_recommended_flags_only_for_bailian_models(self):
+        for m in model_catalog()["models"]:
+            self.assertEqual(m["recommended"],
+                             not m["offline"] and m["id"] in BAILIAN_MODELS)
+
+    def test_default_provider_model_is_recommended(self):
+        self.assertIn(OpenAICompatibleProvider(api_key="sk-test").model, BAILIAN_MODELS)
 
     def test_resolve_provider_selected_model(self):
         p = resolve_provider("deepseek-v4.1-flash")

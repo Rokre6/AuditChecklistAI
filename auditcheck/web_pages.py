@@ -237,11 +237,14 @@ async function importFolder(){
 async function loadModels(){
  try{const j=await api("/api/models");
  const sel=document.getElementById("model");
- sel.innerHTML=j.models.map(m=>"<option value='"+m.id+"'>"+m.name+"（"+m.id+"）"+(m.configured?"":" · 未配置密钥，将自动降级")+"</option>").join("");
+ sel.innerHTML=j.models.map(m=>"<option value='"+esc(m.id)+"'>"+
+  (m.recommended?"★ ":"")+esc(m.name)+"（"+esc(m.id)+"）"+
+  (m.configured?"":" · 未配置密钥，将自动降级")+"</option>").join("");
  sel.value=j.default;
  document.getElementById("modelInfo").textContent=j.endpoint_configured?
-  ("已配置密钥；默认端点：阿里云百炼 OpenAI 兼容（"+j.api_url+"）。推荐选 "+
-   (j.recommended||[]).join(" / ")+"；所选远端模型依据第二步材料生成，失败自动降级。"):
+  ("已配置密钥；默认端点：阿里云百炼 OpenAI 兼容（"+j.api_url+"）。"+
+   "下拉 ★ 项即百炼推荐模型（"+(j.recommended||[]).join(" / ")+"），名称与端点真实名一致；"+
+   "所选远端模型依据第二步材料生成，失败自动降级。"):
   "未配置 AUDIT_LLM_API_KEY（或 DASHSCOPE_API_KEY）：选远端模型会走降级链路，离线规则引擎仍可完整复现。默认端点为阿里云百炼。";
  }catch(e){document.getElementById("modelInfo").textContent="模型目录加载失败："+e.message;}}
 async function generate(){try{
