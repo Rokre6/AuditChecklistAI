@@ -4,12 +4,21 @@
 import base64
 import json
 import os
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from .blank_generator import BlankChecklistGenerator
 from .web_pages import INDEX_HTML
 from .workflow import AuditSystem
+
+PID_RE = re.compile(r"^P\d{10}_[\w\u4e00-\u9fff-]+$")
+
+
+def _valid_pid(pid):
+    """项目 ID 白名单：防止 ../ 之类的路径穿越读取。"""
+    return bool(pid and PID_RE.match(pid))
+
 
 CONTENT_TYPES = {
     "html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8",
@@ -23,8 +32,6 @@ class AuditWebHandler(BaseHTTPRequestHandler):
 
     def _send(self, obj, status=200, content_type="application/json; charset=utf-8"):
         data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode("utf-8")
-        if isinstance(obj, dict):
-            data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
@@ -45,6 +52,8 @@ class AuditWebHandler(BaseHTTPRequestHandler):
             return self._download(pid, kind)
         if u.path == "/api/project":
             pid = parse_qs(u.query).get("id", [""])[0]
+            if not _valid_pid(pid):
+                return self._send({"error": "非法项目 ID"}, 400)
             try:
                 p = self.system.get_project(pid)
                 return self._send({"id": p.id, "state": p.state, "name": p.name,
@@ -59,9 +68,12 @@ class AuditWebHandler(BaseHTTPRequestHandler):
     def _download(self, pid, kind):
         names = {"docx": "filled_checklist.docx", "json": "results.json",
                 "html": "results.html", "report": "validation_report.md"}
-        if kind not in names or not pid:
+        if kind not in names or not _valid_pid(pid):
             return self._send({"error": "bad download request"}, 400)
-        path = os.path.join(self.system.output_dir, pid, names[kind])
+        path = os.path.realpath(os.path.join(self.system.output_dir, pid, names[kind]))
+        base = os.path.realpath(self.system.output_dir)
+        if not path.startswith(base + os.sep):
+            return self._send({"error": "非法路径"}, 400)
         if not os.path.exists(path):
             return self._send({"error": f"文件尚未生成：{path}"}, 404)
         with open(path, "rb") as f:
@@ -86,13 +98,16 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 return self._send({"token": r["token"], "role": r["user"].role,
                                    "display_name": r["user"].display_name})
             if path == "/api/projects":
-                updir = os.path.join(s.output_dir, "uploads")
+                p = s.create_project(token, body.get("name", "审核项目"))
+                # 每个项目独立上传目录 + 文件名 basename，避免跨项目覆盖与目录穿越
+                updir = os.path.join(s.output_dir, "uploads", p.id)
                 os.makedirs(updir, exist_ok=True)
-                name = body.get("template_name", "template.docx")
+                name = os.path.basename(body.get("template_name", "template.docx")) or "template.docx"
+                if not name.lower().endswith(".docx"):
+                    return self._send({"error": "检查表模板需为 .docx 文件"}, 400)
                 tpl_path = os.path.join(updir, name)
                 with open(tpl_path, "wb") as f:
                     f.write(base64.b64decode(body["template_b64"]))
-                p = s.create_project(token, body.get("name", "审核项目"))
                 s.step1_upload(token, p.id, body.get("standard_text", ""), tpl_path)
                 blank = s.step1_generate_blank(token, p.id)
                 return self._send({"project_id": p.id, "total": blank["total"],

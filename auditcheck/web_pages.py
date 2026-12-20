@@ -69,8 +69,9 @@ function show(id,msg){document.getElementById(id).textContent=msg;}
 async function login(){try{const j=await api("/api/login",{username:document.getElementById("username").value,role:document.getElementById("role").value});
  token=j.token;show("loginMsg","已登录："+j.display_name+"（"+j.role+"）");}catch(e){show("loginMsg","登录失败："+e.message);}}
 async function createAndBlank(){
- try{const sf=document.getElementById("stdFile").files[0],tf=document.getElementById("tplFile").files[0];
+ try{ const sf=document.getElementById("stdFile").files[0],tf=document.getElementById("tplFile").files[0];
  if(!tf)throw new Error("请选择检查表模板 .docx");
+ if(sf&&!/\\.(md|txt|json|csv)$/i.test(sf.name))throw new Error("标准文件请选 .md/.txt/.json/.csv 文本格式");
  const std=sf?(await text(sf)):document.getElementById("standard").value;
  const j=await api("/api/projects",{token:token,name:document.getElementById("pname").value,standard_text:std,template_name:tf.name,template_b64:await b64(tf)});
  pid=j.project_id;document.getElementById("blankBox").style.display="block";

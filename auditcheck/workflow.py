@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import re
+import uuid
 from datetime import datetime
 
 from .analyzer import ClauseAnalyzer
@@ -58,7 +59,8 @@ class AuditSystem:
     def create_project(self, token, name, standard_text="", template_path=None):
         user = self._require(token, "upload_template")
         pid = re.sub(r"[^\w\u4e00-\u9fff-]", "_", name)[:24] or "project"
-        pid = f"P{datetime.now().strftime('%m%d%H%M%S')}_{pid}"
+        # 时间戳 + 随机后缀：同一秒内创建同名项目也不会覆盖彼此
+        pid = f"P{datetime.now().strftime('%m%d%H%M%S')}_{pid}_{uuid.uuid4().hex[:6]}"
         template = DocxTemplateParser(template_path).parse() if template_path else ChecklistTemplate("")
         p = AuditProject(id=pid, name=name, standard_text=standard_text, template=template)
         p.log(user.username, "create_project", f"模板={template.name}")
