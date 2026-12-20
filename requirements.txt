@@ -26,3 +26,7 @@
 #   文本型 PDF 由服务端纯标准库解析；加密 PDF（/Encrypt）与扫描件/图片型 PDF
 #   会明确报错并提示改用未加密文本型 PDF、.md/.txt 或粘贴文本，不会写入乱码。
 #   运行实例：python run_demo.py --standard-pdf "D:/标准.pdf"
+#
+# 三步暂存文件：output/staging/<项目ID>/{step1,step2,step3}/ + index.json 清单，
+#   由 auditcheck/staging.py 管理；Web 端每步卡片可查看清单、单个删除、清空本步，
+#   GET /api/staging 与 POST /api/staging/delete|clear 为对应接口。

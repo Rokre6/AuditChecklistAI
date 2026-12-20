@@ -29,6 +29,15 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 .pane{border-top:1px solid #E5E7EB;padding-top:10px}
 .hint{font-size:12px;color:#6B7280;margin:6px 0}
 #blankBox,#resultBox{display:none}pre{background:#F3F4F6;padding:10px;border-radius:6px;font-size:12px;overflow:auto}
+.staging{margin-top:12px;border-top:1px dashed #E5E7EB;padding-top:10px}
+.st-title{font-size:13px;color:#0056D2;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.st-title button{padding:4px 10px;font-size:12px}
+.st-list{margin-top:8px;font-size:12px}
+.st-row{display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #F3F4F6;flex-wrap:wrap}
+.st-row .nm{flex:1;min-width:180px;word-break:break-all}
+.st-row .meta{color:#9CA3AF;font-size:11px}
+.st-row button{padding:3px 9px;font-size:11px}
+.st-empty{color:#9CA3AF;font-size:12px;padding:6px 0}
 </style></head><body>
 <header><h1>管理体系审核检查表辅助生成系统</h1>
 <p>基于大语言模型 · 审核员单一角色（邮箱注册 / 密码 / 验证码 / 找回账号）· 三步流程 · 零第三方依赖</p></header>
@@ -73,7 +82,11 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 <label>检查表模板（.docx）</label><input type="file" id="tplFile" accept=".docx">
 <div style="margin-top:10px"><button onclick="createAndBlank()">上传并生成空白检查表</button>
 <span class="msg" id="s1msg"></span></div>
-<div id="blankBox"></div></div>
+<div id="blankBox"></div>
+<div class="staging"><div class="st-title">本步暂存文件 <span class="badge" id="st1count">0</span>
+<button class="ghost" onclick="refreshStaging(1)">刷新</button>
+<button class="ghost" onclick="clearStage(1)">清空本步</button></div>
+<div class="st-list" id="st1list"><div class="st-empty">暂无暂存文件</div></div></div></div>
 
 <div class="card"><h2>② 审核员：选择体系文件夹（导入体系材料）</h2>
 <p style="font-size:12px;color:#6B7280;margin:0 0 10px">用同一个审核员账号操作：选择整个体系文件夹后自动导入并提交，不需要逐个上传文件；也可直接填本机文件夹路径，由服务端直接读取。支持 .md/.txt/.docx/.json/.csv/.pdf，其中 PDF 由服务端零依赖解析文本。</p>
@@ -84,14 +97,22 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 <div class="row"><div><input type="text" id="evFolder" value="examples/docs"></div>
 <div style="flex:0"><button class="ghost" onclick="loadExample()">载入示例</button>
 <button onclick="importFolder()">导入文件夹并提交</button></div></div>
-<span class="msg" id="s2msg"></span></div>
+<span class="msg" id="s2msg"></span>
+<div class="staging"><div class="st-title">本步暂存文件 <span class="badge" id="st2count">0</span>
+<button class="ghost" onclick="refreshStaging(2)">刷新</button>
+<button class="ghost" onclick="clearStage(2)">清空本步</button></div>
+<div class="st-list" id="st2list"><div class="st-empty">暂无暂存文件</div></div></div></div>
 
 <div class="card"><h2>③ 选择模型并生成（依据第二步体系文件夹材料）</h2>
 <label>大语言模型</label>
 <select id="model"></select>
 <p style="font-size:12px;color:#6B7280;margin:6px 0 10px" id="modelInfo"></p>
 <button onclick="generate()">依据材料自动生成检查表</button><span class="msg" id="s3msg"></span>
-<div id="resultBox"></div></div>
+<div id="resultBox"></div>
+<div class="staging"><div class="st-title">本步暂存文件 <span class="badge" id="st3count">0</span>
+<button class="ghost" onclick="refreshStaging(3)">刷新</button>
+<button class="ghost" onclick="clearStage(3)">清空本步</button></div>
+<div class="st-list" id="st3list"><div class="st-empty">暂无暂存文件</div></div></div></div>
 </main>
 <script>
 let token="", pid="";
@@ -100,6 +121,32 @@ async function api(path, body){const r=await fetch(path,body?{method:"POST",head
 function b64(file){return new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(",")[1]);f.onerror=rej;f.readAsDataURL(file);});}
 async function text(file){return await file.text();}
 function show(id,msg){document.getElementById(id).textContent=msg;}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function fmtSize(n){return n<1024?n+'B':(n<1048576?(n/1024).toFixed(1)+'KB':(n/1048576).toFixed(1)+'MB');}
+async function refreshStaging(step){
+ const box=document.getElementById('st'+step+'list');
+ if(!pid){box.innerHTML="<div class='st-empty'>请先在第①步创建项目</div>";return;}
+ try{const j=await api('/api/staging?project_id='+encodeURIComponent(pid)+'&step='+step+'&token='+encodeURIComponent(token));
+ document.getElementById('st'+step+'count').textContent=j.total;
+ box.innerHTML=j.files.length?j.files.map(f=>
+  "<div class='st-row'><span class='nm'>"+esc(f.name)+"</span><span class='meta'>"+
+  fmtSize(f.size)+' · '+esc(f.binding||'无绑定')+' · '+esc(f.created_at||'')+(f.exists?'':' · 文件已丢失')+
+  "</span><button class='ghost' data-id='"+f.id+"'>删除</button></div>").join('')
+  :"<div class='st-empty'>暂无暂存文件</div>";
+ box.querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>delStage(b.dataset.id,step));
+ }catch(e){box.innerHTML="<div class='st-empty'>"+esc(e.message)+"</div>";}
+}
+async function delStage(id,step){
+ try{await api('/api/staging/delete',{token:token,project_id:pid,file_id:id});
+ await refreshStaging(step);show('s'+step+'msg','已删除该暂存文件');}
+ catch(e){show('s'+step+'msg','删除失败：'+e.message);}
+}
+async function clearStage(step){
+ try{const j=await api('/api/staging/clear',{token:token,project_id:pid,step:step});
+ await refreshStaging(step);show('s'+step+'msg','已清空本步暂存文件 '+j.removed+' 个');}
+ catch(e){show('s'+step+'msg','清空失败：'+e.message);}
+}
+function refreshAllStaging(){for(const i of [1,2,3])refreshStaging(i);}
 function switchTab(t){
  const map={login:"paneLogin",reg:"paneReg",rec:"paneRec"};
  for(const k in map){document.getElementById(map[k]).style.display=(k===t)?"block":"none";
@@ -146,7 +193,8 @@ async function createAndBlank(){
  if(sf&&!/\\.(md|txt|json|csv|pdf)$/i.test(sf.name))throw new Error("标准文件请选 .md/.txt/.json/.csv/.pdf 格式");
  const isPdf=sf&&/\\.pdf$/i.test(sf.name);
  const payload={token:token,name:document.getElementById("pname").value,
-  template_name:tf.name,template_b64:await b64(tf)};
+  template_name:tf.name,template_b64:await b64(tf),
+  standard_name:sf?sf.name:"管理体系标准.txt"};
  if(isPdf){payload.standard_pdf_b64=await b64(sf);payload.standard_pdf_name=sf.name;}
  else payload.standard_text=sf?(await text(sf)):document.getElementById("standard").value;
  const j=await api("/api/projects",payload);
@@ -154,6 +202,7 @@ async function createAndBlank(){
  document.getElementById("blankBox").innerHTML=j.blank_html;
  show("s1msg","项目 "+pid+" 已创建，共 "+j.total+" 条条款"+
   (isPdf?"；已从 PDF 提取标准文本 "+j.standard_chars+" 字符":""));
+ refreshAllStaging();
  }catch(e){show("s1msg","失败："+e.message);}}
 async function confirmBlank(pidArg){
  try{const rows=[...document.querySelectorAll("#blankBox table.grid tbody tr")].map(tr=>({
@@ -177,11 +226,13 @@ async function pickFolder(){
  const j=await api("/api/step2/evidence",{token:token,project_id:pid,files:files});
  await api("/api/step2/submit",{token:token,project_id:pid});
  show("s2msg","已导入 "+folder+"："+j.added+" 份（制度 "+j.systems+" / 记录 "+j.records+"），已提交");
+ refreshStaging(2);
  }catch(e){show("s2msg","失败："+e.message);}}
 async function importFolder(){
  try{const folder=document.getElementById("evFolder").value.trim();
  const j=await api("/api/step2/folder",{token:token,project_id:pid,folder:folder});
  show("s2msg","已从 "+folder+" 导入 "+j.added+" 份（制度 "+j.systems+" / 记录 "+j.records+"），已提交");
+ refreshStaging(2);
  }catch(e){show("s2msg","失败："+e.message);}}
 async function loadModels(){
  try{const j=await api("/api/models");
@@ -211,6 +262,7 @@ async function generate(){try{
   "<a href='/api/download/docx?id="+pid+"'><button>下载已填写 .docx</button></a>"+
   "<a href='/api/download/report?id="+pid+"'><button>查看校验报告</button></a></div>";
  show("s3msg","结果已生成于 "+j.outdir);
+ refreshStaging(3);
  }catch(e){show("s3msg","失败："+e.message);}}
 loadModels();
 </script></body></html>"""

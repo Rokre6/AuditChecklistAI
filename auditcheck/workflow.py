@@ -24,6 +24,7 @@ from .exporter import ResultExporter
 from .models import (STATE_BLANK, STATE_COMPLETED, STATE_CONFIRMED, STATE_CREATED,
                      STATE_SUBMITTED, AuditProject, ChecklistTemplate)
 from .readers import DataReader, DocxTemplateParser
+from .staging import StagingError, StagingStore
 from .validator import ChecklistValidator
 
 NEXT_STATE = {
@@ -50,6 +51,7 @@ class AuditSystem:
         self.analyzer = ClauseAnalyzer()
         self.storage_dir = storage_dir
         self.output_dir = output_dir
+        self.staging = StagingStore(output_dir)
         self.projects = {}
 
     # ------------------------------------------------------------ 账号
@@ -238,6 +240,90 @@ class AuditSystem:
                 "validation": validation, "exports": exports, "outdir": outdir,
                 "model": p.model, "provider": actual_provider,
                 "materials": {"count": len(p.evidence), "fingerprint": p.evidence_fingerprint}}
+
+    # ------------------------------------------------------------ 暂存文件区
+    STAGING_ACTION = {1: "upload_template", 2: "upload_evidence", 3: "generate"}
+    STAGING_STEP_NAME = {1: "第一步", 2: "第二步", 3: "第三步"}
+
+    def staging_add(self, token, project_id, step, name, data=None,
+                    src_path=None, binding="", external=False):
+        """登记一个上传/产出文件到该步骤暂存区；Web 层三步流程统一调用。"""
+        if step not in self.STAGING_ACTION:
+            raise StagingError(f"非法步骤：{step}（仅 1/2/3）")
+        user = self._require(token, self.STAGING_ACTION[step])
+        p = self.get_project(project_id)
+        if binding.startswith("result:") or binding.startswith("evidence:"):
+            self.staging.remove_binding(project_id, binding)
+        if external:
+            rec = self.staging.add_external(project_id, step, src_path, binding, name)
+        elif src_path:
+            rec = self.staging.add_copy(project_id, step, src_path, binding, name)
+        else:
+            rec = self.staging.add_bytes(project_id, step, name, data or b"", binding)
+        p.log(user.username, "staging_add",
+              f"{self.STAGING_STEP_NAME[step]} 暂存 {rec['name']}（{rec['size']}B, {binding or '无绑定'}）")
+        self.save(p)
+        return rec
+
+    def staging_list(self, token, project_id, step=None):
+        self._require(token, "view_result")
+        self.get_project(project_id)
+        return self.staging.list(project_id, step)
+
+    @staticmethod
+    def _staging_guard(p, rec):
+        """删除守卫：保证删暂存文件不会破坏状态机与已固化的生成结果。"""
+        step, binding = rec["step"], rec["binding"]
+        if step == 1 and binding == "template" and p.state != STATE_CREATED:
+            raise StateError("第一步已生成/确认空白检查表，模板暂存文件已锁定；如需更换模板请新建项目")
+        if step == 2 and binding.startswith("evidence:") and p.state == STATE_COMPLETED:
+            raise StateError("第三步已依据该批材料生成结果，材料暂存文件已锁定")
+        # standard（标准文本）与 result:*（导出产物）随时可删，前者清文本、后者可重新生成
+
+    def _staging_unbind(self, p, rec):
+        """删除暂存文件后同步业务数据，避免「清单删了、项目里还在」。"""
+        binding = rec["binding"]
+        if binding == "template":
+            p.template = ChecklistTemplate("")
+        elif binding == "standard":
+            p.standard_text = ""
+        elif binding.startswith("evidence:"):
+            name = binding.split(":", 1)[1]
+            before = len(p.evidence)
+            p.evidence = [d for d in p.evidence if d.name != name]
+            # 已提交状态下材料变动 → 回退到 confirmed，要求重新提交，状态机保持自洽
+            if len(p.evidence) != before and p.state == STATE_SUBMITTED:
+                p.state = STATE_CONFIRMED
+        # result:* 无业务数据联动，产物可重新生成
+
+    def staging_delete(self, token, project_id, file_id):
+        user = self._require(token, "upload_template")
+        p = self.get_project(project_id)
+        rec = self.staging.get(project_id, file_id)
+        if not rec:
+            raise KeyError(f"暂存文件不存在：{file_id}")
+        self._staging_guard(p, rec)
+        removed = self.staging.delete(project_id, file_id)
+        self._staging_unbind(p, removed)
+        p.log(user.username, "staging_delete",
+              f"删除 {removed['name']}（{removed['binding'] or '无绑定'}）")
+        self.save(p)
+        return {"deleted": removed, "state": p.state,
+                "evidence": len(p.evidence), "standard_chars": len(p.standard_text)}
+
+    def staging_clear(self, token, project_id, step):
+        user = self._require(token, "upload_template")
+        p = self.get_project(project_id)
+        recs = self.staging.list(project_id, step)
+        for rec in recs:                 # 先整体守卫，避免「删一半才报错」
+            self._staging_guard(p, rec)
+        removed = self.staging.clear(project_id, step)
+        for rec in removed:
+            self._staging_unbind(p, rec)
+        p.log(user.username, "staging_clear",
+              f"清空{self.STAGING_STEP_NAME[step]}暂存文件 {len(removed)} 个")
+        self.save(p)
+        return {"removed": len(removed), "state": p.state, "evidence": len(p.evidence)}
 
     # ------------------------------------------------------------ 持久化
     def get_project(self, project_id):

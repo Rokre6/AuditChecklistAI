@@ -58,6 +58,19 @@ class AuditWebHandler(BaseHTTPRequestHandler):
             return self._send({"mode": self.system.auth_mode,
                                "smtp_configured": self.system.auth_mode == "smtp",
                                "demo_account": {"email": DEMO_EMAIL, "password": DEMO_PASSWORD}})
+        if u.path == "/api/staging":
+            q = parse_qs(u.query)
+            pid = q.get("project_id", [""])[0]
+            if not _valid_pid(pid):
+                return self._send({"error": "非法项目 ID"}, 400)
+            step = q.get("step", [None])[0]
+            try:
+                files = self.system.staging_list(q.get("token", [None])[0], pid,
+                                                 int(step) if step else None)
+                return self._send({"project_id": pid, "step": step,
+                                   "files": files, "total": len(files)})
+            except Exception as exc:
+                return self._send({"error": str(exc)}, 400)
         if u.path == "/api/project":
             pid = parse_qs(u.query).get("id", [""])[0]
             if not _valid_pid(pid):
@@ -127,24 +140,28 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 return self._send({"ok": s.logout(token)})
             if path == "/api/projects":
                 p = s.create_project(token, body.get("name", "审核项目"))
-                # 每个项目独立上传目录 + 文件名 basename，避免跨项目覆盖与目录穿越
-                updir = os.path.join(s.output_dir, "uploads", p.id)
-                os.makedirs(updir, exist_ok=True)
+                # 第一步全部上传文件进项目独立暂存区（文件名 basename + uuid 前缀防重名/穿越）
                 name = os.path.basename(body.get("template_name", "template.docx")) or "template.docx"
                 if not name.lower().endswith(".docx"):
                     return self._send({"error": "检查表模板需为 .docx 文件"}, 400)
-                tpl_path = os.path.join(updir, name)
-                with open(tpl_path, "wb") as f:
-                    f.write(base64.b64decode(body["template_b64"]))
+                tpl_raw = base64.b64decode(body["template_b64"])
+                tpl_rec = s.staging_add(token, p.id, 1, name, data=tpl_raw, binding="template")
+                tpl_path = s.staging.abs_path(tpl_rec)
                 std = body.get("standard_text", "")
                 if body.get("standard_pdf_b64"):
                     pdf_name = os.path.basename(body.get("standard_pdf_name", "standard.pdf"))
                     if not pdf_name.lower().endswith(".pdf"):
                         return self._send({"error": "管理体系标准 PDF 需为 .pdf 文件"}, 400)
                     try:
-                        std = DataReader.read_pdf_bytes(base64.b64decode(body["standard_pdf_b64"]))
+                        pdf_raw = base64.b64decode(body["standard_pdf_b64"])
+                        std = DataReader.read_pdf_bytes(pdf_raw)
                     except Exception as exc:
                         return self._send({"error": f"标准 PDF 解析失败：{exc}"}, 400)
+                    s.staging_add(token, p.id, 1, pdf_name, data=pdf_raw, binding="standard")
+                elif std:
+                    std_name = os.path.basename(body.get("standard_name", "管理体系标准.txt"))
+                    s.staging_add(token, p.id, 1, std_name,
+                                  data=std.encode("utf-8"), binding="standard")
                 s.step1_upload(token, p.id, std, tpl_path)
                 blank = s.step1_generate_blank(token, p.id)
                 return self._send({"project_id": p.id, "total": blank["total"],
@@ -154,8 +171,15 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 p = s.step1_confirm(token, body["project_id"], body.get("adjustments", []))
                 return self._send({"state": p.state, "enabled": len(p.template.enabled_clauses)})
             if path == "/api/step2/evidence":
-                added = s.step2_add_evidence(token, body["project_id"], body.get("files", []))
-                p = s.get_project(body["project_id"])
+                files = body.get("files", [])
+                pid = body["project_id"]
+                added = s.step2_add_evidence(token, pid, files)
+                p = s.get_project(pid)
+                for f, d in zip(files, p.evidence[-len(added):] if added else []):
+                    if f.get("base64"):
+                        s.staging_add(token, pid, 2, f.get("name", ""),
+                                      data=base64.b64decode(f["base64"]),
+                                      binding="evidence:" + d.name)
                 return self._send({"added": len(added), "total": len(p.evidence),
                                    "systems": sum(1 for d in p.evidence if d.kind == "制度"),
                                    "records": sum(1 for d in p.evidence if d.kind == "记录")})
@@ -164,14 +188,19 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 folder = body.get("folder", "")
                 if not folder or not os.path.isdir(folder):
                     return self._send({"error": f"体系文件夹不存在：{folder}"}, 400)
-                payloads = []
+                payloads, entries = [], []
                 for fn in sorted(os.listdir(folder)):
                     fp = os.path.join(folder, fn)
                     if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
                         payloads.append({"name": fn, "text": DataReader.read_text(fp)})
+                        entries.append((fn, fp))
                 if not payloads:
                     return self._send({"error": "文件夹内没有可读取的体系文件（.md/.txt/.docx/.json/.csv/.pdf）"}, 400)
-                s.step2_add_evidence(token, body["project_id"], payloads)
+                added = s.step2_add_evidence(token, body["project_id"], payloads)
+                p = s.get_project(body["project_id"])
+                for (fn, fp), d in zip(entries, p.evidence[-len(added):] if added else []):
+                    s.staging_add(token, body["project_id"], 2, fn, src_path=fp,
+                                  binding="evidence:" + d.name)
                 p = s.step2_submit(token, body["project_id"])
                 return self._send({
                     "folder": folder, "added": len(payloads), "total": len(p.evidence),
@@ -184,12 +213,23 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 return self._send({"state": p.state, "evidence": len(p.evidence)})
             if path == "/api/step3/generate":
                 r = s.step3_generate(token, body["project_id"], body.get("model"))
+                # 第三步导出产物登记为「外部暂存文件」：可在暂存区删除，删除即真删产物
+                for kind, v in r["exports"].items():
+                    out = v.get("path") if isinstance(v, dict) else v
+                    if out and os.path.isfile(out):
+                        s.staging_add(token, body["project_id"], 3, os.path.basename(out),
+                                      src_path=out, binding="result:" + kind, external=True)
                 return self._send({
                     "state": r["project"].state, "stats": r["stats"],
                     "degradations": r["degradations"], "validation": r["validation"],
                     "model": r["model"], "provider": r["provider"],
                     "materials": r["materials"], "outdir": r["outdir"],
                 })
+            if path == "/api/staging/delete":
+                return self._send(s.staging_delete(token, body["project_id"], body.get("file_id")))
+            if path == "/api/staging/clear":
+                return self._send(s.staging_clear(token, body["project_id"],
+                                                  int(body.get("step", 0))))
             return self._send({"error": "not found"}, 404)
         except Exception as exc:
             return self._send({"error": f"{type(exc).__name__}: {exc}"}, 400)

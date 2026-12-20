@@ -109,10 +109,11 @@ class TestWebAPI(unittest.TestCase):
         self.assertNotIn("onerror=alert", j["blank_html"])
 
     def test_05_template_isolation(self):
-        # 同名模板上传两次，必须落在各自项目目录，互不覆盖
+        # 同名模板上传两次，必须落在各自项目的暂存区，互不覆盖
         _, j = self.project("模板隔离", {"template_name": "../../evil.docx"})
         pid = j["project_id"]
-        self.assertTrue(os.path.exists(os.path.join(self.system.output_dir, "uploads", pid, "evil.docx")))
+        stage1 = os.path.join(self.system.output_dir, "staging", pid, "step1")
+        self.assertTrue(any(f.endswith("_evil.docx") for f in os.listdir(stage1)))
         self.assertFalse(os.path.exists(os.path.join(ROOT, "evil.docx")))
         self.assertGreaterEqual(self.project("非法模板", {"template_name": "a.txt"})[0], 400)
 
@@ -383,6 +384,110 @@ class TestWebAPI(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertEqual(r2["added"], 2)
             self.assertTrue(any(d.text == CN_TEXT for d in self.system.get_project(pid).evidence))
+
+
+    def _staging(self, step=None):
+        q = "/api/staging?project_id=" + urllib.parse.quote(getattr(self, "pid", "") or "") + \
+            "&token=" + urllib.parse.quote(self.a)
+        if step:
+            q += "&step=" + str(step)
+        return self.get(q)
+
+    def test_16_staging_files_per_step(self):
+        """三步都有暂存文件：①标准+模板 ②体系材料 ③导出产物。"""
+        st, r = self.project("暂存文件三步")
+        self.assertEqual(st, 200)
+        self.pid = r["project_id"]
+        st, raw = self._staging(1)
+        self.assertEqual(st, 200)
+        files = json.loads(raw)["files"]
+        self.assertEqual(len(files), 2)
+        self.assertEqual({f["binding"] for f in files}, {"template", "standard"})
+        self.assertTrue(all(f["exists"] for f in files))
+        # 删除标准暂存文件会同步清空项目标准文本
+        std = next(f for f in files if f["binding"] == "standard")
+        st, r2 = self.post("/api/staging/delete",
+                           {"token": self.a, "project_id": self.pid, "file_id": std["id"]})
+        self.assertEqual(st, 200)
+        self.assertEqual(r2["standard_chars"], 0)
+        self.assertEqual(self.system.get_project(self.pid).standard_text, "")
+        st, raw = self._staging(1)
+        self.assertEqual(len(json.loads(raw)["files"]), 1)
+        # 第二步与第三步
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": self.pid})
+        self.post("/api/step2/folder", {"token": self.a, "project_id": self.pid,
+                                        "folder": os.path.join(ROOT, "examples", "docs")})
+        st, raw = self._staging(2)
+        self.assertEqual(len(json.loads(raw)["files"]), 11)
+        self.assertEqual(self.post("/api/step3/generate",
+                                   {"token": self.a, "project_id": self.pid})[0], 200)
+        st, raw = self._staging(3)
+        self.assertEqual(len(json.loads(raw)["files"]), 4)
+
+    def test_17_staging_delete_guard(self):
+        """模板在空白表生成后锁定；标准文本随时可删；非法 file_id 被拒。"""
+        _, r = self.project("暂存删除守卫")
+        pid = r["project_id"]
+        files = json.loads(self.get("/api/staging?project_id=" + urllib.parse.quote(pid) + "&step=1&token=" +
+                                    urllib.parse.quote(self.a))[1])["files"]
+        tpl = next(f for f in files if f["binding"] == "template")
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid})
+        st, r2 = self.post("/api/staging/delete",
+                           {"token": self.a, "project_id": pid, "file_id": tpl["id"]})
+        self.assertEqual(st, 400)
+        self.assertIn("锁定", r2["error"])
+        self.assertGreaterEqual(self.post("/api/staging/delete",
+                                          {"token": self.a, "project_id": pid,
+                                           "file_id": "deadbeef"})[0], 400)
+        std = next(f for f in files if f["binding"] == "standard")
+        st, _ = self.post("/api/staging/delete",
+                          {"token": self.a, "project_id": pid, "file_id": std["id"]})
+        self.assertEqual(st, 200)
+        # 无效 token 不能删
+        self.assertGreaterEqual(self.post("/api/staging/delete",
+                                          {"token": "bad", "project_id": pid,
+                                           "file_id": tpl["id"]})[0], 400)
+
+    def test_18_staging_step2_delete_rewinds_state(self):
+        """已提交状态下删材料会回退到 confirmed 并要求重新提交；清空本步同理。"""
+        _, r = self.project("暂存材料删除")
+        pid = r["project_id"]
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid})
+        self.post("/api/step2/folder", {"token": self.a, "project_id": pid,
+                                        "folder": os.path.join(ROOT, "examples", "docs")})
+        self.assertEqual(self.system.get_project(pid).state, "submitted")
+        files = json.loads(self.get("/api/staging?project_id=" + urllib.parse.quote(pid) + "&step=2&token=" +
+                                    urllib.parse.quote(self.a))[1])["files"]
+        st, r2 = self.post("/api/staging/delete",
+                           {"token": self.a, "project_id": pid, "file_id": files[0]["id"]})
+        self.assertEqual(st, 200)
+        self.assertEqual(r2["state"], "confirmed")
+        self.assertEqual(r2["evidence"], 10)
+        self.assertEqual(self.post("/api/step2/submit",
+                                   {"token": self.a, "project_id": pid})[0], 200)
+        st, r3 = self.post("/api/staging/clear", {"token": self.a, "project_id": pid, "step": 2})
+        self.assertEqual(st, 200)
+        self.assertEqual(r3["removed"], 10)
+        self.assertEqual(r3["evidence"], 0)
+        self.assertEqual(self.system.get_project(pid).state, "confirmed")
+        self.assertGreaterEqual(self.post("/api/step3/generate",
+                                          {"token": self.a, "project_id": pid})[0], 400)
+
+    def test_19_staging_step3_delete_product(self):
+        """第三步暂存文件是产物本身：删除后对应下载接口返回 404。"""
+        _, r = self.project("暂存产物删除")
+        pid = r["project_id"]
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid})
+        self.post("/api/step2/folder", {"token": self.a, "project_id": pid,
+                                        "folder": os.path.join(ROOT, "examples", "docs")})
+        self.post("/api/step3/generate", {"token": self.a, "project_id": pid})
+        files = json.loads(self.get("/api/staging?project_id=" + urllib.parse.quote(pid) + "&step=3&token=" +
+                                    urllib.parse.quote(self.a))[1])["files"]
+        js = next(f for f in files if f["binding"] == "result:json")
+        self.assertEqual(self.get("/api/download/json?id=" + urllib.parse.quote(pid))[0], 200)
+        self.assertEqual(self.post("/api/staging/delete",
+                                   {"token": self.a, "project_id": pid, "file_id": js["id"]})[0], 200)
+        self.assertEqual(self.get("/api/download/json?id=" + urllib.parse.quote(pid))[0], 404)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ python run_demo.py --standard-pdf "D:/标准.pdf"   # 第一步改用 PDF 标准
 # 2) 启动 Web 应用（浏览器访问 http://127.0.0.1:8765）
 python app.py
 
-# 3) 运行单元测试（93 项）
+# 3) 运行单元测试（107 项）
 python -m unittest discover -s tests -v
 ```
 
@@ -47,6 +47,18 @@ python -m unittest discover -s tests -v
 | 质量闸门 | 结果做有意义字符占比校验；**加密 PDF（/Encrypt）、扫描件/图片型 PDF、二进制乱码一律明确报错**，绝不写入提示词 |
 
 第二步体系文件夹同样支持 `.pdf` 材料（浏览器选文件夹与服务端读路径两种模式均可）。`run_demo.py --standard-pdf` 可无浏览器复现该路径。不支持加密/扫描件 PDF 时错误信息会给出可操作建议（另存为未加密文本型 PDF、改用 .md/.txt 或粘贴文本）。
+
+## 暂存文件与删除（v1.5）
+
+三步流程每一步都有独立的**暂存文件区**，界面每步卡片下方显示清单（文件名、大小、业务绑定、时间），支持**单个删除**与**清空本步**：
+
+| 步骤 | 暂存内容 | 删除后的业务联动 |
+| --- | --- | --- |
+| ① | 管理体系标准文件（含粘贴文本落盘的 `管理体系标准.txt`）、检查表模板 `.docx` | 删标准 → 清空项目 `standard_text`；模板在空白表生成后锁定，避免破坏状态机 |
+| ② | 体系文件夹导入的全部材料（浏览器选文件夹 / 服务端读路径两种模式） | 删材料 → 同步从 `p.evidence` 移除；已提交状态回退到 `confirmed`，需重新提交 |
+| ③ | 4 个导出产物（docx/json/html/校验报告，登记为外部暂存文件） | 删除即真删产物，对应下载接口 404，可重新生成 |
+
+实现：`auditcheck/staging.py` 的 `StagingStore` 管理 `output/staging/<项目ID>/{step1,step2,step3}/` 与 `index.json` 元数据；`AuditSystem.staging_add/list/delete/clear` 负责权限、删除守卫与业务数据联动。安全边界：项目 ID 白名单、文件名 `basename`、uuid 前缀防重名、`realpath` 前缀校验防穿越、删除幂等。API：`GET /api/staging`、`POST /api/staging/delete`、`POST /api/staging/clear`。
 
 ## 账号功能（单一审核员角色）
 
@@ -87,6 +99,7 @@ AuditChecklistAI/
 │   ├── auth.py              # 邮箱密码登录与安全随机 token 会话
 │   ├── readers.py           # DataReader / DocxTemplateParser（数据输入）
 │   ├── pdf_reader.py        # 纯标准库 PDF 文本抽取（对象切分/CMap/质量闸门）
+│   ├── staging.py           # 三步暂存文件区 StagingStore（登记/清单/删除/清空）
 │   ├── blank_generator.py   # 空白检查表生成与手动调整
 │   ├── analyzer.py          # 核心编排：证据检索 -> LLM -> 结构化结果
 │   ├── llm/                 # 可插拔 LLM 策略
@@ -100,7 +113,7 @@ AuditChecklistAI/
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 93 项 unittest 用例（含账号/PDF/Web API 专项）
+├── tests/                   # 107 项 unittest 用例（含账号/PDF/暂存/Web API 专项）
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -118,7 +131,7 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 93 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 107 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、注册/登录/找回操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 
@@ -131,6 +144,7 @@ AuditChecklistAI/
 5. **材料驱动、可溯源**：检查表正文只摘引第二步体系文件夹材料原文，引用白名单 + 材料指纹 + 原文重合度三重约束，`results.json` 与展示页均记录本次使用的模型、提供方与材料清单。
 6. **账号安全可复现**：单一审核员角色，邮箱注册 + 密码哈希 + 验证码 + 找回账号全部用标准库实现；演示模式无需邮箱服务器即可跑通，配置 SMTP 后切换真实发信。
 7. **PDF 零依赖解析**：不引入 pypdf/pymupdf，用 `zlib + 正则 + CMap` 还原文本型 PDF；加密/扫描件明确报错并给出替代方案，单元测试用即时构造的 PDF 字节覆盖中文、多字体、压缩流与拒绝路径。
+8. **每一步可追溯、可撤回**：三步上传/产物统一进项目级暂存区，删除同步回滚业务数据（标准文本、evidence、产物文件），并用状态守卫保证不会破坏状态机与已生成结果。
 
 ## 远程仓库
 
