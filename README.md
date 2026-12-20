@@ -11,11 +11,12 @@
 python run_demo.py            # 单模板
 python run_demo.py --all      # 两个模板各跑一遍，验证「适用于任一管理体系审核」
 python run_demo.py --model deepseek-v4.1-flash --folder "D:/体系文件夹"
+python run_demo.py --standard-pdf "D:/标准.pdf"   # 第一步改用 PDF 标准（文本型，零依赖解析）
 
 # 2) 启动 Web 应用（浏览器访问 http://127.0.0.1:8765）
 python app.py
 
-# 3) 运行单元测试（75 项）
+# 3) 运行单元测试（93 项）
 python -m unittest discover -s tests -v
 ```
 
@@ -32,6 +33,20 @@ python -m unittest discover -s tests -v
 | `rule-based-offline` | 离线规则引擎（默认，无需密钥，结果可复现） |
 
 模型目录由 `auditcheck/llm/catalog.py` 维护，`GET /api/models` 返回目录与可用状态；`AUDIT_LLM_EXTRA_MODELS=模型A,模型B` 可扩展。选中远端模型时，`OpenAICompatibleProvider` 把该 ID 作为 `model` 字段传给 `/chat/completions`。
+
+## PDF 标准上传（v1.4）
+
+第一步「管理体系标准」除粘贴文本、上传 `.md/.txt/.json/.csv` 外，可直接上传 **`.pdf`**：前端 base64 上传 → `/api/projects` 的 `standard_pdf_b64` → 服务端 `auditcheck/pdf_reader.py` 用**纯标准库**抽取文本后进入原有第一步流程，返回 `standard_chars` 供界面显示。
+
+| 能力 | 实现 |
+| --- | --- |
+| 对象切分 | 按 `N G obj ... endobj` 精确切分，块内用 `/Length` 截出流，避免正则跨对象把图像二进制当内容流 |
+| 解压 | `/FlateDecode` 走 `zlib`；`DCTDecode` 等图像过滤器直接跳过 |
+| 中文还原 | 解析 `/ToUnicode` CMap 的 `beginbfchar`/`beginbfrange`，按 `/F1 12 Tf` 切换字体映射，CID → Unicode |
+| 断行 | 内容流 `(...) Tj` / `<...> Tj` / `[...] TJ`，按 `T*` / `BT` 断行 |
+| 质量闸门 | 结果做有意义字符占比校验；**加密 PDF（/Encrypt）、扫描件/图片型 PDF、二进制乱码一律明确报错**，绝不写入提示词 |
+
+第二步体系文件夹同样支持 `.pdf` 材料（浏览器选文件夹与服务端读路径两种模式均可）。`run_demo.py --standard-pdf` 可无浏览器复现该路径。不支持加密/扫描件 PDF 时错误信息会给出可操作建议（另存为未加密文本型 PDF、改用 .md/.txt 或粘贴文本）。
 
 ## 账号功能（单一审核员角色）
 
@@ -53,8 +68,8 @@ python -m unittest discover -s tests -v
 
 | 步骤 | 角色 | 输入 | 系统动作 | 输出 |
 | --- | --- | --- | --- | --- |
-| ① | 审核员（邮箱登录） | 管理体系标准、检查表模板 `.docx` | 解析模板生成空白检查表页面，支持逐条手动调整（改要求文字/停用）并确认 | 可交互空白检查表 HTML |
-| ② | 同一审核员账号 | 体系文件夹（选择文件夹或填本机路径） | 一次性导入文件夹内全部材料、自动区分制度/记录并提交，无需逐个上传 | 结构化证据集 |
+| ① | 审核员（邮箱登录） | 管理体系标准（文本 / `.md/.txt/.json/.csv/.pdf`）、检查表模板 `.docx` | 解析模板生成空白检查表页面，支持逐条手动调整（改要求文字/停用）并确认 | 可交互空白检查表 HTML |
+| ② | 同一审核员账号 | 体系文件夹（选择文件夹或填本机路径，支持含 `.pdf` 材料） | 一次性导入文件夹内全部材料、自动区分制度/记录并提交，无需逐个上传 | 结构化证据集 |
 | ③ | 同一审核员账号 | ② 导入的体系文件夹材料 + 所选模型 | 文档级/句子级两级检索 → 只依据材料原文逐条生成 → 引用白名单与材料绑定校验 → 导出 | 已填写 `.docx`、JSON、HTML 展示页、校验报告、材料指纹 |
 
 **材料驱动**：生成时先按条款从第二步导入的材料中做 TF-IDF 文档级检索，再按 a)b)c) 子项做句子级检索，每段评估说明摘引材料原文事实句，引用文件与正文严格同源；`ChecklistValidator` 会拦截引用体系文件夹之外文件的结果，并以字符 3-gram 计算「说明与材料原文平均重合度」（示例数据约 82–84%）。
@@ -71,6 +86,7 @@ AuditChecklistAI/
 │   ├── accounts.py          # 账号服务：PBKDF2 密码哈希、验证码、注册/找回/重置、邮件通道
 │   ├── auth.py              # 邮箱密码登录与安全随机 token 会话
 │   ├── readers.py           # DataReader / DocxTemplateParser（数据输入）
+│   ├── pdf_reader.py        # 纯标准库 PDF 文本抽取（对象切分/CMap/质量闸门）
 │   ├── blank_generator.py   # 空白检查表生成与手动调整
 │   ├── analyzer.py          # 核心编排：证据检索 -> LLM -> 结构化结果
 │   ├── llm/                 # 可插拔 LLM 策略
@@ -84,7 +100,7 @@ AuditChecklistAI/
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 75 项 unittest 用例（含账号专项）
+├── tests/                   # 93 项 unittest 用例（含账号/PDF/Web API 专项）
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -102,7 +118,7 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 75 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 93 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、注册/登录/找回操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 
@@ -114,6 +130,7 @@ AuditChecklistAI/
 4. **结合 itss-checklist-filler 工作流**：制度带编号/记录不带编号、Col2 双标签保护、逐条编号体、一段一事、数据带标尺、评估发现统一「满足要求」，全部固化为可测试代码。
 5. **材料驱动、可溯源**：检查表正文只摘引第二步体系文件夹材料原文，引用白名单 + 材料指纹 + 原文重合度三重约束，`results.json` 与展示页均记录本次使用的模型、提供方与材料清单。
 6. **账号安全可复现**：单一审核员角色，邮箱注册 + 密码哈希 + 验证码 + 找回账号全部用标准库实现；演示模式无需邮箱服务器即可跑通，配置 SMTP 后切换真实发信。
+7. **PDF 零依赖解析**：不引入 pypdf/pymupdf，用 `zlib + 正则 + CMap` 还原文本型 PDF；加密/扫描件明确报错并给出替代方案，单元测试用即时构造的 PDF 字节覆盖中文、多字体、压缩流与拒绝路径。
 
 ## 远程仓库
 

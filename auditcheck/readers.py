@@ -14,6 +14,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 from .models import Clause, ChecklistTemplate, EvidenceDoc, TableSpec
+from .pdf_reader import extract_pdf_text
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": W}
@@ -50,7 +51,12 @@ def _split_sub_items(requirement):
 class DataReader:
     """统一文本读取器（数据输入模块基类）。"""
 
-    SUPPORTED = (".txt", ".md", ".json", ".docx", ".csv")
+    SUPPORTED = (".txt", ".md", ".json", ".docx", ".csv", ".pdf")
+
+    @staticmethod
+    def read_pdf_bytes(data):
+        """从 PDF 字节抽取文本（供 Web 端 base64 上传的标准文件使用）。"""
+        return extract_pdf_text(data)
 
     @staticmethod
     def read_text(path):
@@ -59,6 +65,9 @@ class DataReader:
             with zipfile.ZipFile(path) as z:
                 root = ET.fromstring(z.read("word/document.xml"))
             return _doc_text_from_xml(root)
+        if ext == ".pdf":
+            with open(path, "rb") as f:
+                return DataReader.read_pdf_bytes(f.read())
         if ext in (".txt", ".md", ".json", ".csv"):
             with open(path, "r", encoding="utf-8", errors="ignore") as f:
                 return f.read()

@@ -1,6 +1,7 @@
 # 本项目零第三方依赖，仅使用 Python 标准库（3.8+，实测 Python 3.11）。
 # - Web 应用：http.server
 # - .docx 读写：zipfile + xml.etree.ElementTree（OpenXML）
+# - PDF 文本抽取：zlib + re（auditcheck/pdf_reader.py，不依赖 pypdf / pymupdf）
 # - 单元测试：unittest
 # - 可选 LLM：urllib.request（OpenAI 兼容接口，未配置则自动降级到离线规则引擎）
 #
@@ -20,3 +21,8 @@
 #   AUDIT_SMTP_HOST / AUDIT_SMTP_PORT / AUDIT_SMTP_USER / AUDIT_SMTP_PASS
 #   AUDIT_SMTP_FROM / AUDIT_SMTP_SSL
 # 内置演示账号：auditor@demo.local / audit123（首次启动自动创建）
+#
+# PDF 标准/体系材料（第一步与第二步均支持 .pdf）：
+#   文本型 PDF 由服务端纯标准库解析；加密 PDF（/Encrypt）与扫描件/图片型 PDF
+#   会明确报错并提示改用未加密文本型 PDF、.md/.txt 或粘贴文本，不会写入乱码。
+#   运行实例：python run_demo.py --standard-pdf "D:/标准.pdf"

@@ -67,16 +67,16 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 
 <div class="card"><h2>① 审核员：上传管理体系标准与检查表模板</h2>
 <label>项目名称</label><input type="text" id="pname" value="示例管理体系审核项目">
-<label>管理体系标准（可直接粘贴文本，或上传 .md/.txt 文件）</label>
+<label>管理体系标准（可直接粘贴文本，或上传 .md/.txt/.json/.csv/.pdf 文件；PDF 由服务端解析文本）</label>
 <textarea id="standard" rows="3" placeholder="粘贴标准文本…"></textarea>
-<input type="file" id="stdFile" style="margin-top:6px">
+<input type="file" id="stdFile" accept=".md,.txt,.json,.csv,.pdf" style="margin-top:6px">
 <label>检查表模板（.docx）</label><input type="file" id="tplFile" accept=".docx">
 <div style="margin-top:10px"><button onclick="createAndBlank()">上传并生成空白检查表</button>
 <span class="msg" id="s1msg"></span></div>
 <div id="blankBox"></div></div>
 
 <div class="card"><h2>② 审核员：选择体系文件夹（导入体系材料）</h2>
-<p style="font-size:12px;color:#6B7280;margin:0 0 10px">用同一个审核员账号操作：选择整个体系文件夹后自动导入并提交，不需要逐个上传文件；也可直接填本机文件夹路径，由服务端直接读取。</p>
+<p style="font-size:12px;color:#6B7280;margin:0 0 10px">用同一个审核员账号操作：选择整个体系文件夹后自动导入并提交，不需要逐个上传文件；也可直接填本机文件夹路径，由服务端直接读取。支持 .md/.txt/.docx/.json/.csv/.pdf，其中 PDF 由服务端零依赖解析文本。</p>
 <div class="row"><div style="flex:0"><button onclick="pickFolderBtn()">选择体系文件夹</button></div>
 <div><span class="msg" id="folderInfo">未选择文件夹</span></div></div>
 <input type="file" id="evFolderPick" webkitdirectory directory multiple style="display:none" onchange="pickFolder()">
@@ -143,12 +143,17 @@ authMode();
 async function createAndBlank(){
  try{ const sf=document.getElementById("stdFile").files[0],tf=document.getElementById("tplFile").files[0];
  if(!tf)throw new Error("请选择检查表模板 .docx");
- if(sf&&!/\\.(md|txt|json|csv)$/i.test(sf.name))throw new Error("标准文件请选 .md/.txt/.json/.csv 文本格式");
- const std=sf?(await text(sf)):document.getElementById("standard").value;
- const j=await api("/api/projects",{token:token,name:document.getElementById("pname").value,standard_text:std,template_name:tf.name,template_b64:await b64(tf)});
+ if(sf&&!/\\.(md|txt|json|csv|pdf)$/i.test(sf.name))throw new Error("标准文件请选 .md/.txt/.json/.csv/.pdf 格式");
+ const isPdf=sf&&/\\.pdf$/i.test(sf.name);
+ const payload={token:token,name:document.getElementById("pname").value,
+  template_name:tf.name,template_b64:await b64(tf)};
+ if(isPdf){payload.standard_pdf_b64=await b64(sf);payload.standard_pdf_name=sf.name;}
+ else payload.standard_text=sf?(await text(sf)):document.getElementById("standard").value;
+ const j=await api("/api/projects",payload);
  pid=j.project_id;document.getElementById("blankBox").style.display="block";
  document.getElementById("blankBox").innerHTML=j.blank_html;
- show("s1msg","项目 "+pid+" 已创建，共 "+j.total+" 条条款");
+ show("s1msg","项目 "+pid+" 已创建，共 "+j.total+" 条条款"+
+  (isPdf?"；已从 PDF 提取标准文本 "+j.standard_chars+" 字符":""));
  }catch(e){show("s1msg","失败："+e.message);}}
 async function confirmBlank(pidArg){
  try{const rows=[...document.querySelectorAll("#blankBox table.grid tbody tr")].map(tr=>({
@@ -164,7 +169,7 @@ async function pickFolder(){
  if(!fs.length)throw new Error("请选择体系文件夹");
  const folder=fs[0].webkitRelativePath.split("/")[0];
  const files=[];
- for(const f of fs){if(/\\.(md|txt|json|csv|docx)$/i.test(f.name))
+ for(const f of fs){if(/\\.(md|txt|json|csv|docx|pdf)$/i.test(f.name))
    files.push({name:f.webkitRelativePath,base64:await b64(f)});}
  if(!files.length)throw new Error("所选文件夹内没有可读取的体系文件");
  document.getElementById("folderInfo").textContent="已选文件夹："+folder+"（"+files.length+" 个文件）";

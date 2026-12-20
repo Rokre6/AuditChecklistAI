@@ -5,6 +5,7 @@
     python run_demo.py --all                            # 两个模板各跑一遍，验证「适用于任一管理体系审核」
     python run_demo.py --model deepseek-v4.1-flash      # 指定第三步使用的模型
     python run_demo.py --folder "D:/某公司的体系文件夹"  # 指定第二步导入的体系文件夹
+    python run_demo.py --standard-pdf "D:/标准.pdf"       # 第一步改用 PDF 管理体系标准（零依赖解析）
 产出：output/<项目ID>/{filled_checklist.docx, results.json, results.html, validation_report.md}
 """
 
@@ -24,9 +25,9 @@ TEMPLATES = [
 ]
 
 
-def run_one(system, tpl_rel, label, model=None, folder=None):
+def run_one(system, tpl_rel, label, model=None, folder=None, standard_path=None):
     tpl_path = os.path.join(ROOT, tpl_rel)
-    standard = DataReader.read_text(os.path.join(ROOT, "examples/standard.md"))
+    standard = DataReader.read_text(standard_path or os.path.join(ROOT, "examples/standard.md"))
     payloads = []
     folder = folder or os.path.join(ROOT, "examples/docs")
     for fn in sorted(os.listdir(folder)):
@@ -54,13 +55,15 @@ def main():
     ap.add_argument("--all", action="store_true", help="两个模板各跑一遍")
     ap.add_argument("--model", default=None, help="第三步使用的模型 ID，见 /api/models")
     ap.add_argument("--folder", default=None, help="第二步导入的体系文件夹路径（默认 examples/docs）")
+    ap.add_argument("--standard-pdf", default=None,
+                    help="第一步改用 PDF 管理体系标准（文本型 PDF，零依赖解析；加密/扫描件会明确报错）")
     args = ap.parse_args()
     system = AuditSystem(storage_dir=os.path.join(ROOT, "output/projects"),
                          output_dir=os.path.join(ROOT, "output"))
     tpls = TEMPLATES if args.all else TEMPLATES[:1]
     for i, tpl in enumerate(tpls, 1):
         label = f"演示项目{i}-{os.path.basename(tpl)[:12]}"
-        blank, r = run_one(system, tpl, label, args.model, args.folder)
+        blank, r = run_one(system, tpl, label, args.model, args.folder, args.standard_pdf)
         v = r["validation"]
         print(f"\n=== {label} ===")
         print(f"模板条款：{blank['total']} 条，确认后启用：{len(r['project'].template.enabled_clauses)} 条")

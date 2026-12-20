@@ -14,6 +14,9 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from test_pdf_reader import CN_TEXT, _chinese_pdf, _image_only_pdf
 
 from auditcheck.accounts import DEMO_EMAIL, DEMO_PASSWORD
 from auditcheck.web import create_server
@@ -318,6 +321,68 @@ class TestWebAPI(unittest.TestCase):
         self.post("/api/auth/logout", {"token": new_token})
         self.assertGreaterEqual(self.post("/api/step2/evidence",
                                           {"token": new_token, "project_id": "x", "files": []})[0], 400)
+
+    def test_13_pdf_standard_upload(self):
+        """第一步可直接上传 PDF 标准，服务端零依赖抽取文本后进入正常三步流程。"""
+        pdf = _chinese_pdf()
+        st, r = self.post("/api/projects", {
+            "token": self.a, "name": "PDF标准项目",
+            "template_name": "t.docx", "template_b64": self.tpl_b64,
+            "standard_pdf_b64": base64.b64encode(pdf).decode(),
+            "standard_pdf_name": "信息技术服务标准.pdf",
+        })
+        self.assertEqual(st, 200)
+        pid = r["project_id"]
+        self.assertEqual(r["standard_chars"], len(CN_TEXT))
+        self.assertEqual(self.system.get_project(pid).standard_text, CN_TEXT)
+        # PDF 标准不影响空白检查表生成与后续三步
+        self.assertGreater(r["total"], 0)
+        self.assertEqual(self.post("/api/step1/confirm",
+                                   {"token": self.a, "project_id": pid})[0], 200)
+        st, r2 = self.post("/api/step2/folder", {"token": self.a, "project_id": pid,
+                                                 "folder": os.path.join(ROOT, "examples", "docs")})
+        self.assertEqual(st, 200)
+        self.assertEqual(r2["state"], "submitted")
+        st, r3 = self.post("/api/step3/generate",
+                           {"token": self.a, "project_id": pid, "model": "rule-based-offline"})
+        self.assertEqual(st, 200)
+        self.assertEqual(r3["provider"], "rule-based-offline")
+
+    def test_14_pdf_standard_rejections(self):
+        """加密/扫描件/非法扩展名/伪造 PDF 均返回 400，不把乱码写入标准文本。"""
+        base = {"token": self.a, "name": "PDF错误用例", "template_name": "t.docx",
+                "template_b64": self.tpl_b64}
+        st, r = self.post("/api/projects", dict(base,
+                          standard_pdf_b64=base64.b64encode(_image_only_pdf()).decode(),
+                          standard_pdf_name="scan.pdf"))
+        self.assertEqual(st, 400)
+        self.assertIn("PDF 解析失败", r["error"])
+        st, r = self.post("/api/projects", dict(base,
+                          standard_pdf_b64=base64.b64encode(b"not a pdf").decode(),
+                          standard_pdf_name="fake.pdf"))
+        self.assertEqual(st, 400)
+        st, r = self.post("/api/projects", dict(base,
+                          standard_pdf_b64=base64.b64encode(_chinese_pdf()).decode(),
+                          standard_pdf_name="standard.txt"))
+        self.assertEqual(st, 400)
+        self.assertIn(".pdf", r["error"])
+
+    def test_15_folder_import_with_pdf_evidence(self):
+        """第二步体系文件夹含 PDF 材料时也能被服务端直接读取。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "巡检记录.md"), "w", encoding="utf-8") as f:
+                f.write("2026年3月完成设备巡检，结论合格，巡检人张三。")
+            with open(os.path.join(tmp, "运维服务能力管理制度.pdf"), "wb") as f:
+                f.write(_chinese_pdf())
+            st, r = self.project("文件夹PDF材料")
+            self.assertEqual(st, 200)
+            pid = r["project_id"]
+            self.post("/api/step1/confirm", {"token": self.a, "project_id": pid})
+            st, r2 = self.post("/api/step2/folder",
+                               {"token": self.a, "project_id": pid, "folder": tmp})
+            self.assertEqual(st, 200)
+            self.assertEqual(r2["added"], 2)
+            self.assertTrue(any(d.text == CN_TEXT for d in self.system.get_project(pid).evidence))
 
 
 if __name__ == "__main__":

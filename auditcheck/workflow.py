@@ -158,6 +158,8 @@ class AuditSystem:
                 with zipfile.ZipFile(io.BytesIO(raw)) as z:
                     root = ET.fromstring(z.read("word/document.xml"))
                 return name, _doc_text_from_xml(root)
+            if ext == ".pdf":
+                return name, DataReader.read_pdf_bytes(raw)
             return name, raw.decode("utf-8", errors="ignore")
         raise ValueError(f"上传内容为空：{name}")
 

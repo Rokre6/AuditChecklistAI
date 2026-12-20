@@ -136,10 +136,20 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 tpl_path = os.path.join(updir, name)
                 with open(tpl_path, "wb") as f:
                     f.write(base64.b64decode(body["template_b64"]))
-                s.step1_upload(token, p.id, body.get("standard_text", ""), tpl_path)
+                std = body.get("standard_text", "")
+                if body.get("standard_pdf_b64"):
+                    pdf_name = os.path.basename(body.get("standard_pdf_name", "standard.pdf"))
+                    if not pdf_name.lower().endswith(".pdf"):
+                        return self._send({"error": "管理体系标准 PDF 需为 .pdf 文件"}, 400)
+                    try:
+                        std = DataReader.read_pdf_bytes(base64.b64decode(body["standard_pdf_b64"]))
+                    except Exception as exc:
+                        return self._send({"error": f"标准 PDF 解析失败：{exc}"}, 400)
+                s.step1_upload(token, p.id, std, tpl_path)
                 blank = s.step1_generate_blank(token, p.id)
                 return self._send({"project_id": p.id, "total": blank["total"],
-                                   "enabled": blank["enabled"], "blank_html": p.blank_html})
+                                   "enabled": blank["enabled"], "blank_html": p.blank_html,
+                                   "standard_chars": len(p.standard_text)})
             if path == "/api/step1/confirm":
                 p = s.step1_confirm(token, body["project_id"], body.get("adjustments", []))
                 return self._send({"state": p.state, "enabled": len(p.template.enabled_clauses)})
@@ -160,7 +170,7 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                     if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
                         payloads.append({"name": fn, "text": DataReader.read_text(fp)})
                 if not payloads:
-                    return self._send({"error": "文件夹内没有可读取的体系文件（.md/.txt/.docx/.json/.csv）"}, 400)
+                    return self._send({"error": "文件夹内没有可读取的体系文件（.md/.txt/.docx/.json/.csv/.pdf）"}, 400)
                 s.step2_add_evidence(token, body["project_id"], payloads)
                 p = s.step2_submit(token, body["project_id"])
                 return self._send({
