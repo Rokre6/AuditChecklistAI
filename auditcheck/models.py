@@ -9,6 +9,7 @@
   * 项目状态用有限状态机字符串常量，流转由 AuditSystem 统一守卫。
 """
 
+import os
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
@@ -136,10 +137,15 @@ class EvidenceDoc:
 
     @property
     def citation(self):
-        """规范要求：制度文件带编号，记录文件不带编号；文件名已含编号时不重复拼接。"""
-        if self.doc_no and self.doc_no not in self.name:
-            return f"《{self.doc_no} {self.name}》"
-        return f"《{self.name}》"
+        """规范要求：制度文件带编号，记录文件不带编号；文件名已含编号时不重复拼接。
+
+        name 可能是「子目录/文件名」的相对路径（体系文件夹按子目录归档时），
+        书名号内只放文件名，绝不把归档路径写进检查表。
+        """
+        stem = os.path.basename(self.name)
+        if self.doc_no and self.doc_no not in stem:
+            return f"《{self.doc_no} {stem}》"
+        return f"《{stem}》"
 
     def to_dict(self):
         return asdict(self)

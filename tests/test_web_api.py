@@ -498,5 +498,38 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(self.get("/api/download/json?id=" + urllib.parse.quote(pid))[0], 404)
 
 
+    def test_20_nested_folder_import_api(self):
+        """真实归档结构：/api/step2/folder 必须递归读取子目录并识别制度文件。"""
+        _, r = self.project("子目录归档导入")
+        pid = r["project_id"]
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid})
+        with tempfile.TemporaryDirectory() as folder:
+            for rel, text in (
+                ("3-能力管理/Aero-Top{ITSS-0301} 运维服务能力管理制度.md",
+                 "文件编号：ITSS-0301\n本制度规定能力管理计划的编制与考核要求。\n"
+                 "能力指标完成率 96.2%（考核要求≥95%）。\n访谈对象：能力管理部经理张三。\n"),
+                ("3-能力管理/2026年度运维服务能力管理计划.md",
+                 "2026年度运维服务能力管理计划明确人员、资源、技术、过程四要素目标。\n"),
+                ("~$临时锁文件.md", "不应导入"),
+            ):
+                path = os.path.join(folder, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+            st, j = self.post("/api/step2/folder",
+                              {"token": self.a, "project_id": pid, "folder": folder})
+            self.assertEqual(st, 200, j)
+            self.assertEqual(j["added"], 2)
+            self.assertEqual(j["systems"], 1)
+            self.assertEqual(j["records"], 1)
+            self.assertEqual(j["state"], "submitted")
+            files = json.loads(self.get("/api/staging?project_id=" + urllib.parse.quote(pid) +
+                                        "&step=2&token=" + urllib.parse.quote(self.a))[1])["files"]
+            self.assertEqual(len(files), 2)
+            st, j2 = self.post("/api/step3/generate", {"token": self.a, "project_id": pid})
+            self.assertEqual(st, 200, j2)
+            self.assertTrue(j2["validation"]["passed"], j2["validation"]["hard"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -19,7 +19,8 @@ from .pdf_reader import extract_pdf_text
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 NS = {"w": W}
 CLAUSE_RE = re.compile(r"^(\d+\.\d+(?:\.\d+)?)\s*(.*)$")
-DOC_NO_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_-]*-?ITSS-?\d{3,4}|\d{4}-[A-Za-z]+-\d{3,4})\b", re.I)
+# 兼容真实体系文件命名：EBJ-ITSS-0501、Aero-Top{ITSS-0401}（花括号包裹）、纯 ITSS-0401
+DOC_NO_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9_-]*-?ITSS-?\d{3,4}|\d{4}-[A-Za-z]+-\d{3,4}|\{?ITSS-?\d{3,4}\}?)\b", re.I)
 SYSTEM_KEYWORDS = ("制度", "规范", "办法", "规程", "手册", "程序文件", "管理规定")
 
 
@@ -78,7 +79,8 @@ class DataReader:
         """返回 (kind, doc_no)：制度文件带编号，记录文件不带编号。"""
         stem = os.path.splitext(os.path.basename(name))[0]
         m = DOC_NO_RE.search(stem) or DOC_NO_RE.search(text[:200])
-        doc_no = m.group(1) if m else ""
+        # 花括号编号（Aero-Top{ITSS-0401}）匹配结果可能带左花括号，统一剥离
+        doc_no = m.group(1).strip("{}") if m else ""
         if doc_no and any(k in stem for k in SYSTEM_KEYWORDS):
             return "制度", doc_no
         if any(k in stem for k in SYSTEM_KEYWORDS) and ("文件编号" in text[:200]):
@@ -92,15 +94,29 @@ class DataReader:
         return EvidenceDoc(name=stem, text=text, kind=kind, doc_no=doc_no)
 
     @classmethod
+    def iter_folder(cls, folder):
+        """递归遍历体系文件夹，保序返回 [(相对路径名, 绝对路径)]。
+
+        真实受评估组织的体系材料通常按「1-运维服务目录 / 3-能力管理 / 制度」等子目录归档，
+        因此必须递归；跳过 Office 打开时产生的 `~$` 临时锁文件与不支持的扩展名。
+        相对路径以 / 分隔作为材料名，避免不同子目录同名文件互相覆盖。
+        """
+        out = []
+        for root, dirs, files in os.walk(folder):
+            dirs.sort()
+            for fn in sorted(files):
+                if fn.startswith("~$") or os.path.splitext(fn)[1].lower() not in cls.SUPPORTED:
+                    continue
+                path = os.path.join(root, fn)
+                rel = os.path.relpath(path, folder).replace(os.sep, "/")
+                out.append((rel, path))
+        return out
+
+    @classmethod
     def read_folder(cls, folder):
-        """读取一个文件夹内的全部体系文件/记录，返回 list[EvidenceDoc]（保序，便于溯源）。"""
-        docs = []
-        for fn in sorted(os.listdir(folder)):
-            path = os.path.join(folder, fn)
-            if not os.path.isfile(path) or os.path.splitext(fn)[1].lower() not in cls.SUPPORTED:
-                continue
-            docs.append(cls.read_evidence(fn, cls.read_text(path)))
-        return docs
+        """读取一个文件夹（含子目录）内的全部体系文件/记录，返回 list[EvidenceDoc]。"""
+        return [cls.read_evidence(rel, cls.read_text(path))
+                for rel, path in cls.iter_folder(folder)]
 
 
 class DocxTemplateParser:

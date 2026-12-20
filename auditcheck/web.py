@@ -189,11 +189,13 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 if not folder or not os.path.isdir(folder):
                     return self._send({"error": f"体系文件夹不存在：{folder}"}, 400)
                 payloads, entries = [], []
-                for fn in sorted(os.listdir(folder)):
-                    fp = os.path.join(folder, fn)
-                    if os.path.isfile(fp) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
+                # 递归读取（真实体系材料按子目录归档），单份文件解析失败时明确报出文件名
+                for fn, fp in DataReader.iter_folder(folder):
+                    try:
                         payloads.append({"name": fn, "text": DataReader.read_text(fp)})
-                        entries.append((fn, fp))
+                    except Exception as exc:
+                        return self._send({"error": f"体系文件解析失败：{fn}（{exc}）"}, 400)
+                    entries.append((fn, fp))
                 if not payloads:
                     return self._send({"error": "文件夹内没有可读取的体系文件（.md/.txt/.docx/.json/.csv/.pdf）"}, 400)
                 added = s.step2_add_evidence(token, body["project_id"], payloads)

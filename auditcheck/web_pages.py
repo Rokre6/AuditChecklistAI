@@ -218,7 +218,7 @@ async function pickFolder(){
  if(!fs.length)throw new Error("请选择体系文件夹");
  const folder=fs[0].webkitRelativePath.split("/")[0];
  const files=[];
- for(const f of fs){if(/\\.(md|txt|json|csv|docx|pdf)$/i.test(f.name))
+ for(const f of fs){if(!f.name.startsWith("~$")&&/\\.(md|txt|json|csv|docx|pdf)$/i.test(f.name))
    files.push({name:f.webkitRelativePath,base64:await b64(f)});}
  if(!files.length)throw new Error("所选文件夹内没有可读取的体系文件");
  document.getElementById("folderInfo").textContent="已选文件夹："+folder+"（"+files.length+" 个文件）";

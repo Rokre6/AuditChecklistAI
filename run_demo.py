@@ -30,11 +30,10 @@ def run_one(system, tpl_rel, label, model=None, folder=None, standard_path=None)
     standard = DataReader.read_text(standard_path or os.path.join(ROOT, "examples/standard.md"))
     payloads, entries = [], []
     folder = folder or os.path.join(ROOT, "examples/docs")
-    for fn in sorted(os.listdir(folder)):
-        path = os.path.join(folder, fn)
-        if os.path.isfile(path) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
-            payloads.append({"name": fn, "text": DataReader.read_text(path)})
-            entries.append((fn, path))
+    # 递归读取（真实体系材料按子目录归档），与 Web 端共用同一套遍历规则
+    for fn, path in DataReader.iter_folder(folder):
+        payloads.append({"name": fn, "text": DataReader.read_text(path)})
+        entries.append((fn, path))
 
     # 只有一个审核员账号：邮箱 + 密码登录（内置演示账号，也可在 Web 端邮箱注册）
     actor = system.login(DEMO_EMAIL, DEMO_PASSWORD)["token"]
