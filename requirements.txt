@@ -1,0 +1,10 @@
+# 本项目零第三方依赖，仅使用 Python 标准库（3.8+，实测 Python 3.11）。
+# - Web 应用：http.server
+# - .docx 读写：zipfile + xml.etree.ElementTree（OpenXML）
+# - 单元测试：unittest
+# - 可选 LLM：urllib.request（OpenAI 兼容接口，未配置则自动降级到离线规则引擎）
+#
+# 如需使用远端大模型，只需设置环境变量，无需安装任何包：
+#   AUDIT_LLM_API_URL=https://.../chat/completions
+#   AUDIT_LLM_API_KEY=<你的密钥>
+#   AUDIT_LLM_MODEL=<模型名>
