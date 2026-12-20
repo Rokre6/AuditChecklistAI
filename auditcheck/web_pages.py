@@ -37,8 +37,8 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 <div style="flex:0"><label>&nbsp;</label><button onclick="login()">登录</button></div></div>
 <span class="msg" id="loginMsg">未登录</span></div>
 <div class="steps"><div class="step"><b>①</b>审核员上传标准与模板 → 生成并确认空白检查表</div>
-<div class="step"><b>②</b>企业上传体系文件与记录 → 提交</div>
-<div class="step"><b>③</b>LLM 逐条生成 → 结果展示与导出</div></div>
+<div class="step"><b>②</b>企业选择体系文件夹 → 自动导入并提交</div>
+<div class="step"><b>③</b>选模型 → 依据体系文件夹材料逐条生成 → 结果展示与导出</div></div>
 
 <div class="card"><h2>① 审核员：上传管理体系标准与检查表模板</h2>
 <label>项目名称</label><input type="text" id="pname" value="示例管理体系审核项目">
@@ -61,8 +61,11 @@ table.grid th{background:#E8F0FE;color:#0056D2}table.grid textarea{width:100%;bo
 <button onclick="importFolder()">导入文件夹并提交</button></div></div>
 <span class="msg" id="s2msg"></span></div>
 
-<div class="card"><h2>③ 生成与结果展示</h2>
-<button onclick="generate()">LLM 自动生成检查表</button><span class="msg" id="s3msg"></span>
+<div class="card"><h2>③ 选择模型并生成（依据第二步体系文件夹材料）</h2>
+<label>大语言模型</label>
+<select id="model"></select>
+<p style="font-size:12px;color:#6B7280;margin:6px 0 10px" id="modelInfo"></p>
+<button onclick="generate()">依据材料自动生成检查表</button><span class="msg" id="s3msg"></span>
 <div id="resultBox"></div></div>
 </main>
 <script>
@@ -112,14 +115,34 @@ async function importFolder(){
  const j=await api("/api/step2/folder",{token:token,project_id:pid,folder:folder});
  show("s2msg","已从 "+folder+" 导入 "+j.added+" 份（制度 "+j.systems+" / 记录 "+j.records+"），已提交");
  }catch(e){show("s2msg","失败："+e.message);}}
-async function generate(){try{const j=await api("/api/step3/generate",{token:token,project_id:pid});
+async function loadModels(){
+ try{const j=await api("/api/models");
+ const sel=document.getElementById("model");
+ sel.innerHTML=j.models.map(m=>"<option value='"+m.id+"'>"+m.name+"（"+m.id+"）"+(m.configured?"":" · 未配置密钥，将自动降级")+"</option>").join("");
+ sel.value=j.default;
+ document.getElementById("modelInfo").textContent=j.endpoint_configured?
+  ("已配置 OpenAI 兼容端点；所选远端模型将依据第二步材料生成，失败自动降级。端点："+j.api_url):
+  "未配置 AUDIT_LLM_API_URL / AUDIT_LLM_API_KEY：选远端模型会走降级链路，离线规则引擎仍可完整复现。";
+ }catch(e){document.getElementById("modelInfo").textContent="模型目录加载失败："+e.message;}}
+async function generate(){try{
+ const model=document.getElementById("model").value;
+ const j=await api("/api/step3/generate",{token:token,project_id:pid,model:model});
+ const st=await api("/api/project?id="+encodeURIComponent(pid));
+ const mats=st.materials.map(m=>m.name+"["+m.kind+"]").join("、");
+ const deg=j.degradations.length?("<p style='font-size:12px;color:#B45309'>降级原因（"+j.degradations.length+" 条）："+
+  j.degradations.slice(0,2).map(d=>d.clause+" "+d.reason).join("；")+"</p>"):"";
  const box=document.getElementById("resultBox");box.style.display="block";
  box.innerHTML="<p><span class='badge'>生成 "+j.stats.total+" 条 · "+
   (j.validation.passed?"校验通过":"校验 "+j.validation.stats.hard+" 项硬错误")+"</span> "+
-  "提供方："+j.provider+" · 离线 "+j.stats.offline+" 条 · 降级 "+j.stats.fallback+" 条</p>"+
+  "所选模型："+j.model+" ｜ 实际提供方："+j.provider+
+  " ｜ 离线 "+j.stats.offline+" 条 ｜ 降级 "+j.stats.fallback+" 条</p>"+
+  "<p style='font-size:12px'>本次依据材料 "+j.materials.count+" 份（指纹 "+j.materials.fingerprint+
+  "），说明与材料原文平均重合度 "+(j.validation.stats.material_grounding*100).toFixed(0)+"%。<br>"+
+  "<span style='color:#6B7280'>材料清单："+mats+"</span></p>"+deg+
   "<div class='row'><a href='/api/download/html?id="+pid+"' target='_blank'><button>查看结果展示页</button></a>"+
   "<a href='/api/download/docx?id="+pid+"'><button>下载已填写 .docx</button></a>"+
   "<a href='/api/download/report?id="+pid+"'><button>查看校验报告</button></a></div>";
  show("s3msg","结果已生成于 "+j.outdir);
  }catch(e){show("s3msg","失败："+e.message);}}
+loadModels();
 </script></body></html>"""

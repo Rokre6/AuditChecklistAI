@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
 """一键运行实例（无需浏览器）：完整跑通三步流程并产出全部结果文件。
 
-    python run_demo.py            # 用第一个模板跑一遍
-    python run_demo.py --all      # 两个模板各跑一遍，验证「适用于任一管理体系审核」
+    python run_demo.py                                  # 用第一个模板跑一遍
+    python run_demo.py --all                            # 两个模板各跑一遍，验证「适用于任一管理体系审核」
+    python run_demo.py --model deepseek-v4.1-flash      # 指定第三步使用的模型
+    python run_demo.py --folder "D:/某公司的体系文件夹"  # 指定第二步导入的体系文件夹
 产出：output/<项目ID>/{filled_checklist.docx, results.json, results.html, validation_report.md}
 """
 
@@ -21,11 +23,11 @@ TEMPLATES = [
 ]
 
 
-def run_one(system, tpl_rel, label):
+def run_one(system, tpl_rel, label, model=None, folder=None):
     tpl_path = os.path.join(ROOT, tpl_rel)
     standard = DataReader.read_text(os.path.join(ROOT, "examples/standard.md"))
     payloads = []
-    folder = os.path.join(ROOT, "examples/docs")
+    folder = folder or os.path.join(ROOT, "examples/docs")
     for fn in sorted(os.listdir(folder)):
         path = os.path.join(folder, fn)
         if os.path.isfile(path) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
@@ -42,25 +44,29 @@ def run_one(system, tpl_rel, label):
     system.step1_confirm(a, p.id, adjustments)
     system.step2_add_evidence(e, p.id, payloads)
     system.step2_submit(e, p.id)
-    result = system.step3_generate(e, p.id)
+    result = system.step3_generate(e, p.id, model)
     return blank, result
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true", help="两个模板各跑一遍")
+    ap.add_argument("--model", default=None, help="第三步使用的模型 ID，见 /api/models")
+    ap.add_argument("--folder", default=None, help="第二步导入的体系文件夹路径（默认 examples/docs）")
     args = ap.parse_args()
     system = AuditSystem(storage_dir=os.path.join(ROOT, "output/projects"),
                          output_dir=os.path.join(ROOT, "output"))
     tpls = TEMPLATES if args.all else TEMPLATES[:1]
     for i, tpl in enumerate(tpls, 1):
         label = f"演示项目{i}-{os.path.basename(tpl)[:12]}"
-        blank, r = run_one(system, tpl, label)
+        blank, r = run_one(system, tpl, label, args.model, args.folder)
         v = r["validation"]
         print(f"\n=== {label} ===")
         print(f"模板条款：{blank['total']} 条，确认后启用：{len(r['project'].template.enabled_clauses)} 条")
-        print(f"企业材料：{len(r['project'].evidence)} 份")
+        print(f"第二步体系文件夹材料：{len(r['project'].evidence)} 份（指纹 {r['materials']['fingerprint']}）")
+        print(f"所选模型：{r['model']} ｜ 实际提供方：{r['provider']}")
         print(f"生成结果：{r['stats']['total']} 条（离线 {r['stats']['offline']} / 降级 {r['stats']['fallback']}）")
+        print(f"说明与材料原文平均重合度：{v['stats']['material_grounding'] * 100:.0f}%")
         print(f"校验：{'通过' if v['passed'] else '未通过'}，硬错误 {len(v['hard'])}，提示 {len(v['warn'])}")
         for x in v["hard"][:5]:
             print("  硬错误：", x)

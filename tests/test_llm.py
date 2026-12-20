@@ -9,7 +9,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from auditcheck.analyzer import ClauseAnalyzer
 from auditcheck.llm import (BaseLLMProvider, EvidenceRetriever, OpenAICompatibleProvider,
-                           RuleBasedProvider, resolve_provider)
+                           RuleBasedProvider, is_known_model, model_catalog, resolve_provider)
+from auditcheck.llm.rule_based import split_sentences
 from auditcheck.models import Clause, EvidenceDoc
 from auditcheck.readers import DataReader, DocxTemplateParser
 
@@ -99,6 +100,75 @@ class TestAnalyzerFallback(unittest.TestCase):
         self.assertFalse(p.available)
         with self.assertRaises(RuntimeError):
             p.generate(Clause("7.1.1", "x", "y"), load())
+
+
+class TestMaterialDrivenGeneration(unittest.TestCase):
+    """回归：评估说明必须来自第二步体系文件夹材料原文，而不是复述条款要求。"""
+
+    def setUp(self):
+        import re
+        self.re = re
+        self.docs = load()
+        self.tpl = DocxTemplateParser(TPL).parse()
+        self.p = RuleBasedProvider()
+        self.sentences = [s for d in self.docs for s in split_sentences(d.text)]
+        self.allowed = {d.citation for d in self.docs}
+
+    def _coverage(self, desc):
+        g = self.re.sub(r"^\d+\.\s*查阅《[^》]*》，?", "", desc)
+        tri = {g[i:i + 3] for i in range(len(g) - 2)}
+        if not tri:
+            return 0.0
+        return max(len(tri & {s[i:i + 3] for i in range(len(s) - 2)}) / len(tri)
+                   for s in self.sentences)
+
+    def test_descriptions_grounded_in_material_text(self):
+        for c in self.tpl.clauses[:6]:
+            r = self.p.generate(c, self.docs)
+            for d in r["descriptions"]:
+                # 首段允许拼接同文档的指标句，故阈值略低于单句完全重合的 1.0
+                self.assertGreaterEqual(self._coverage(d), 0.40,
+                                        f"{c.code} 段落与材料原文脱节：{d}")
+
+    def test_no_repeated_paragraphs(self):
+        for c in self.tpl.clauses[:6]:
+            r = self.p.generate(c, self.docs)
+            self.assertEqual(len(r["descriptions"]), len(set(r["descriptions"])))
+
+    def test_citations_within_material_folder(self):
+        for c in self.tpl.clauses[:6]:
+            r = self.p.generate(c, self.docs)
+            text = r["files_text"] + "".join(r["descriptions"])
+            for cite in self.re.findall(r"《[^》]+》", text):
+                self.assertIn(cite, self.allowed)
+
+    def test_analyzer_scopes_evidence(self):
+        an = ClauseAnalyzer()
+        item, _ = an.analyze_clause(self.tpl.clause_dict["7.8.2"], self.docs)
+        for cite in self.re.findall(r"《[^》]+》", item.files_text + "".join(item.descriptions)):
+            self.assertIn(cite, self.allowed)
+        self.assertTrue(set(item.evidence_refs).issubset({d.name for d in self.docs}))
+
+
+class TestModelCatalog(unittest.TestCase):
+    def test_required_models_present(self):
+        ids = [m["id"] for m in model_catalog()["models"]]
+        for mid in ("deepseek-v4.1-flash", "Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash"):
+            self.assertIn(mid, ids)
+            self.assertTrue(is_known_model(mid))
+        self.assertIn("rule-based-offline", ids)
+
+    def test_resolve_provider_selected_model(self):
+        p = resolve_provider("deepseek-v4.1-flash")
+        self.assertIsInstance(p, OpenAICompatibleProvider)
+        self.assertEqual(p.model, "deepseek-v4.1-flash")
+        self.assertIn("deepseek-v4.1-flash", p.name)
+        self.assertIsInstance(resolve_provider(), RuleBasedProvider)
+
+    def test_unknown_model_rejected(self):
+        self.assertFalse(is_known_model("../../evil"))
+        with self.assertRaises(ValueError):
+            resolve_provider("../../evil")
 
 
 if __name__ == "__main__":

@@ -179,6 +179,9 @@ class AuditProject:
     trace: list = field(default_factory=list)       # 操作日志（list[dict]）
     created_at: str = ""
     updated_at: str = ""
+    model: str = ""                 # 第三步选择的 LLM 模型 ID
+    provider: str = ""              # 本次生成实际生效的提供方
+    evidence_fingerprint: str = "" # 第二步体系文件夹材料指纹，用于「结果是否基于本次材料」溯源
 
     def __post_init__(self):
         now = datetime.now().isoformat(timespec="seconds")
@@ -204,6 +207,8 @@ class AuditProject:
             "results": [r.to_dict() for r in self.results],
             "state": self.state, "trace": self.trace,
             "created_at": self.created_at, "updated_at": self.updated_at,
+            "model": self.model, "provider": self.provider,
+            "evidence_fingerprint": self.evidence_fingerprint,
         }
 
     @classmethod
@@ -217,5 +222,7 @@ class AuditProject:
             results=[ChecklistItem.from_dict(r) for r in d.get("results", [])],
             state=d.get("state", STATE_CREATED), trace=d.get("trace", []),
             created_at=d.get("created_at", ""), updated_at=d.get("updated_at", ""),
+            model=d.get("model", ""), provider=d.get("provider", ""),
+            evidence_fingerprint=d.get("evidence_fingerprint", ""),
         )
         return p

@@ -157,6 +157,9 @@ class ResultExporter:
             "project": self.project.name, "state": self.project.state,
             "template": self.project.template.name,
             "clause_count": len(self.project.results),
+            "model": self.project.model, "provider": self.project.provider,
+            "evidence_fingerprint": self.project.evidence_fingerprint,
+            "materials": [{"name": d.name, "kind": d.kind} for d in self.project.evidence],
             "items": [r.to_dict() for r in self.project.results],
             "trace": self.project.trace,
         }
@@ -196,12 +199,19 @@ td.ok{{color:#B45309;white-space:nowrap}} td.src{{color:#6B7280;font-size:12px}}
 .badge{{padding:4px 10px;border-radius:12px;font-size:12px}} .badge.ok{{background:#E8F0FE;color:#0056D2}}
 .badge.bad{{background:#FEE2E2;color:#B91C1C}} p{{margin:4px 0}}
 </style></head><body><h1>管理体系审核检查表 · 生成结果</h1>
-<div class="card">项目：{name} ｜ 模板：{tpl} ｜ 完成条款：{n} 条 ｜ {badge}</div>
+<div class="card">项目：{name} ｜ 模板：{tpl} ｜ 完成条款：{n} 条 ｜ {badge}
+<div style="font-size:12px;color:#6B7280;margin-top:8px">所选模型：{model} ｜ 实际提供方：{provider} ｜
+第二步体系文件夹材料：{nm} 份（指纹 {fp}） ｜ 说明与材料原文平均重合度：{ground}</div></div>
 <div class="card"><table><thead><tr><th>条款</th><th>检查的文件或记录</th><th>访谈对象</th>
 <th>评估情况说明</th><th>评估发现</th><th>证据溯源</th></tr></thead>
 <tbody>{rows}</tbody></table></div></body></html>""".format(
             name=html.escape(self.project.name), tpl=html.escape(self.project.template.name),
             n=len(rows), badge=badge, rows="".join(rows),
+            model=html.escape(self.project.model or "-"),
+            provider=html.escape(self.project.provider or "-"),
+            nm=len(self.project.evidence),
+            fp=html.escape(self.project.evidence_fingerprint or "-"),
+            ground=f"{(validation or {}).get('stats', {}).get('material_grounding', 0) * 100:.0f}%",
         )
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(page)
@@ -211,6 +221,10 @@ td.ok{{color:#B45309;white-space:nowrap}} td.src{{color:#6B7280;font-size:12px}}
         lines = ["# 检查表校验报告", "",
                  f"- 结论：{'通过' if validation['passed'] else '未通过'}",
                  f"- 条款数：{validation['stats']['clauses']}",
+                 f"- 第二步体系文件夹材料：{validation['stats'].get('materials', 0)} 份"
+                 f"（指纹 {self.project.evidence_fingerprint or '-'}）",
+                 f"- 评估说明与材料原文平均重合度："
+                 f"{validation['stats'].get('material_grounding', 0) * 100:.0f}%",
                  f"- 硬性错误：{len(validation['hard'])}，提示项：{len(validation['warn'])}", ""]
         if validation["hard"]:
             lines += ["## 硬性错误"] + [f"- {x}" for x in validation["hard"]] + [""]

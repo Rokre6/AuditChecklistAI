@@ -8,13 +8,16 @@ created -> blank_generated -> confirmed -> submitted -> completed
 """
 
 import base64
+import hashlib
 import json
 import os
 import re
 import uuid
+from collections import Counter
 from datetime import datetime
 
 from .analyzer import ClauseAnalyzer
+from .llm import OFFLINE_MODEL, resolve_provider
 from .auth import AuthManager
 from .blank_generator import BlankChecklistGenerator
 from .exporter import ResultExporter
@@ -162,17 +165,36 @@ class AuditSystem:
         return p
 
     # ------------------------------------------------------------ 第三步
-    def step3_generate(self, token, project_id):
+    @staticmethod
+    def evidence_fingerprint(evidence):
+        """第二步材料指纹：文件名 + 全文哈希，用于证明结果基于本次导入的体系文件夹。"""
+        h = hashlib.sha256()
+        for d in evidence:
+            h.update(f"{d.name}\0{d.text}\0".encode("utf-8"))
+        return h.hexdigest()[:16]
+
+    def step3_generate(self, token, project_id, model=None):
         self._require(token, "generate")
         p = self.get_project(project_id)
         if p.state != STATE_SUBMITTED:
             raise StateError(f"当前状态 {p.state}，企业尚未提交材料")
-        report = self.analyzer.analyze_project(p)
-        validation = ChecklistValidator(p.template, p.results).validate()
+        if not p.evidence:
+            raise StateError("第二步体系文件夹中没有可用材料，无法生成检查表")
+        # 每次生成按所选模型新建分析器：项目之间互不串模型，且避免共享状态竞态
+        provider = resolve_provider(model)
+        analyzer = ClauseAnalyzer(provider)
+        report = analyzer.analyze_project(p)
+        used = Counter(r.provider for r in p.results).most_common(1)
+        actual_provider = used[0][0] if used else provider.name
+        p.model = model or OFFLINE_MODEL
+        p.provider = actual_provider
+        p.evidence_fingerprint = self.evidence_fingerprint(p.evidence)
+        validation = ChecklistValidator(p.template, p.results, p.evidence).validate()
         p.state = STATE_COMPLETED
         p.log("system", "step3_generate",
-              f"provider={self.analyzer.provider.name}, stats={report['stats']}, "
-              f"hard_errors={validation['stats']['hard']}")
+              f"model={p.model}, provider={actual_provider}, "
+              f"materials={len(p.evidence)}, fingerprint={p.evidence_fingerprint}, "
+              f"stats={report['stats']}, hard_errors={validation['stats']['hard']}")
         if report["degradations"]:
             p.log("system", "llm_degradation", str(report["degradations"][:2])[:200])
         self.save(p)
@@ -186,7 +208,9 @@ class AuditSystem:
             "report": exp.export_validation_report(os.path.join(outdir, "validation_report.md"), validation),
         }
         return {"project": p, "stats": report["stats"], "degradations": report["degradations"],
-                "validation": validation, "exports": exports, "outdir": outdir}
+                "validation": validation, "exports": exports, "outdir": outdir,
+                "model": p.model, "provider": actual_provider,
+                "materials": {"count": len(p.evidence), "fingerprint": p.evidence_fingerprint}}
 
     # ------------------------------------------------------------ 持久化
     def get_project(self, project_id):

@@ -8,6 +8,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from .llm import model_catalog
 from .readers import DataReader
 from .web_pages import INDEX_HTML
 from .workflow import AuditSystem
@@ -50,6 +51,8 @@ class AuditWebHandler(BaseHTTPRequestHandler):
             kind = u.path.rsplit("/", 1)[-1]
             pid = parse_qs(u.query).get("id", [""])[0]
             return self._download(pid, kind)
+        if u.path == "/api/models":
+            return self._send(model_catalog())
         if u.path == "/api/project":
             pid = parse_qs(u.query).get("id", [""])[0]
             if not _valid_pid(pid):
@@ -60,6 +63,9 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                                   "clauses": len(p.template.clauses),
                                   "enabled": len(p.template.enabled_clauses),
                                   "evidence": len(p.evidence), "results": len(p.results),
+                                  "materials": [{"name": d.name, "kind": d.kind} for d in p.evidence],
+                                  "model": p.model, "provider": p.provider,
+                                  "evidence_fingerprint": p.evidence_fingerprint,
                                   "trace": p.trace[-5:]})
             except Exception as exc:
                 return self._send({"error": str(exc)}, 400)
@@ -145,11 +151,12 @@ class AuditWebHandler(BaseHTTPRequestHandler):
                 p = s.step2_submit(token, body["project_id"])
                 return self._send({"state": p.state, "evidence": len(p.evidence)})
             if path == "/api/step3/generate":
-                r = s.step3_generate(token, body["project_id"])
+                r = s.step3_generate(token, body["project_id"], body.get("model"))
                 return self._send({
                     "state": r["project"].state, "stats": r["stats"],
                     "degradations": r["degradations"], "validation": r["validation"],
-                    "provider": s.analyzer.provider.name, "outdir": r["outdir"],
+                    "model": r["model"], "provider": r["provider"],
+                    "materials": r["materials"], "outdir": r["outdir"],
                 })
             return self._send({"error": "not found"}, 404)
         except Exception as exc:

@@ -4,7 +4,12 @@
 # - 单元测试：unittest
 # - 可选 LLM：urllib.request（OpenAI 兼容接口，未配置则自动降级到离线规则引擎）
 #
-# 如需使用远端大模型，只需设置环境变量，无需安装任何包：
+# 第三步可在界面下拉选择模型（auditcheck/llm/catalog.py 维护目录）：
+#   deepseek-v4.1-flash / Qwen-3.8-flash / hy4-flash / GLM-5.3-flash
+#   rule-based-offline（默认，无需密钥，结果可复现）
+#
+# 如需让远端模型真正生效，只需设置环境变量，无需安装任何包：
 #   AUDIT_LLM_API_URL=https://.../chat/completions
 #   AUDIT_LLM_API_KEY=<你的密钥>
-#   AUDIT_LLM_MODEL=<模型名>
+#   AUDIT_LLM_MODEL=<未传 model 时的默认模型名>
+#   AUDIT_LLM_EXTRA_MODELS=<自定义模型A,自定义模型B>   # 可选，扩展下拉

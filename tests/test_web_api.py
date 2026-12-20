@@ -4,6 +4,7 @@
 import base64
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -34,7 +35,7 @@ class TestWebAPI(unittest.TestCase):
         cls.base = f"http://127.0.0.1:{cls.port}"
         cls.thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
         cls.thread.start()
-        cls.tpl_b64 = base64.b64encode(open(TPL, "rb").read()).decode()
+        cls.tpl_b64 = cls.b64file(TPL)
         cls.a = cls.post("/api/login", {"username": "auditor", "role": "auditor"})[1]["token"]
         cls.e = cls.post("/api/login", {"username": "company", "role": "enterprise"})[1]["token"]
 
@@ -54,6 +55,11 @@ class TestWebAPI(unittest.TestCase):
                 return resp.status, cls.parse(resp)
         except urllib.error.HTTPError as ex:
             return ex.code, cls.parse(ex)
+
+    @staticmethod
+    def b64file(path):
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode()
 
     @staticmethod
     def parse(resp):
@@ -121,8 +127,7 @@ class TestWebAPI(unittest.TestCase):
         self.assertEqual(self.post("/api/step1/confirm",
                                    {"token": self.a, "project_id": pid, "adjustments": rows})[1]["enabled"], 20)
         self.assertEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[0], 400)
-        files = [{"name": fn, "base64": base64.b64encode(
-            open(os.path.join(ROOT, "examples/docs", fn), "rb").read()).decode()}
+        files = [{"name": fn, "base64": self.b64file(os.path.join(ROOT, "examples/docs", fn))}
                  for fn in sorted(os.listdir(os.path.join(ROOT, "examples/docs")))]
         self.assertEqual(self.post("/api/step2/evidence",
                                    {"token": self.e, "project_id": pid, "files": files})[1]["total"], 11)
@@ -135,8 +140,7 @@ class TestWebAPI(unittest.TestCase):
         rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
                 for c in self.system.get_project(pid).template.clauses]
         self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
-        files = [{"name": fn, "base64": base64.b64encode(
-            open(os.path.join(ROOT, "examples/docs", fn), "rb").read()).decode()}
+        files = [{"name": fn, "base64": self.b64file(os.path.join(ROOT, "examples/docs", fn))}
                  for fn in sorted(os.listdir(os.path.join(ROOT, "examples/docs")))]
         self.post("/api/step2/evidence", {"token": self.e, "project_id": pid, "files": files})
         self.post("/api/step2/submit", {"token": self.e, "project_id": pid})
@@ -174,6 +178,83 @@ class TestWebAPI(unittest.TestCase):
         # 非法目录应明确报错
         self.assertGreaterEqual(self.post("/api/step2/folder",
                                           {"token": self.e, "project_id": pid, "folder": "不存在的目录"})[0], 400)
+
+
+    def test_10_model_selection_api(self):
+        """第三步可选模型：/api/models 目录、白名单、未配置密钥时自动降级。"""
+        from auditcheck.llm import model_catalog
+        st, raw = self.get("/api/models")
+        self.assertEqual(st, 200)
+        j = json.loads(raw)
+        ids = [m["id"] for m in j["models"]]
+        for mid in ("deepseek-v4.1-flash", "Qwen-3.8-flash", "hy4-flash", "GLM-5.3-flash"):
+            self.assertIn(mid, ids)
+        self.assertEqual(j["default"], "rule-based-offline")
+        _, pj = self.project("模型选择")
+        pid = pj["project_id"]
+        rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
+                for c in self.system.get_project(pid).template.clauses]
+        self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
+        self.post("/api/step2/folder", {"token": self.e, "project_id": pid,
+                                        "folder": os.path.join(ROOT, "examples", "docs")})
+        self.assertGreaterEqual(self.post("/api/step3/generate",
+                                          {"token": self.e, "project_id": pid, "model": "../../evil"})[0], 400)
+        st, r = self.post("/api/step3/generate",
+                          {"token": self.e, "project_id": pid, "model": "deepseek-v4.1-flash"})
+        self.assertEqual(st, 200)
+        self.assertEqual(r["model"], "deepseek-v4.1-flash")
+        self.assertEqual(r["materials"]["count"], 11)
+        if not model_catalog()["endpoint_configured"]:
+            self.assertEqual(r["provider"], "rule-based-offline")
+            self.assertGreater(len(r["degradations"]), 0)
+        st, raw = self.get("/api/project?id=" + urllib.parse.quote(pid))
+        st2 = json.loads(raw)
+        self.assertEqual(st2["model"], "deepseek-v4.1-flash")
+        self.assertEqual(len(st2["materials"]), 11)
+        self.assertTrue(st2["evidence_fingerprint"])
+
+    def test_11_generation_uses_selected_folder_materials(self):
+        """核心回归：换成自定义体系文件夹后，检查表只能引用该文件夹里的材料原文。"""
+        with tempfile.TemporaryDirectory() as folder:
+            sys_doc = "ZZ-ITSS-9001 设备巡检管理制度.md"
+            rec_doc = "设备巡检台账.md"
+            with open(os.path.join(folder, sys_doc), "w", encoding="utf-8") as f:
+                f.write("文件编号：ZZ-ITSS-9001  版本：V1.0\n"
+                        "本制度规定设备巡检计划编制、巡检执行、缺陷闭环与巡检结果复核要求。\n"
+                        "巡检完成率 99.1%（考核要求≥95%），缺陷闭环率 97.4%（考核要求≥90%）。\n"
+                        "访谈对象：设备运维部经理周八。\n")
+            with open(os.path.join(folder, rec_doc), "w", encoding="utf-8") as f:
+                f.write("设备巡检台账（记录文件）\n"
+                        "2026 年 5 月共执行巡检 62 次，形成巡检记录 62 份。\n"
+                        "巡检问题整改完成率 98.2%（考核要求≥95%）。\n")
+            _, pj = self.project("自定义体系文件夹")
+            pid = pj["project_id"]
+            rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
+                    for c in self.system.get_project(pid).template.clauses]
+            self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
+            st, r = self.post("/api/step2/folder",
+                              {"token": self.e, "project_id": pid, "folder": folder})
+            self.assertEqual(st, 200)
+            self.assertEqual(r["added"], 2)
+            self.assertEqual(r["systems"], 1)
+            self.assertEqual(r["records"], 1)
+            st, r = self.post("/api/step3/generate", {"token": self.e, "project_id": pid})
+            self.assertEqual(st, 200)
+            self.assertTrue(r["validation"]["passed"])
+            self.assertEqual(r["materials"]["count"], 2)
+            self.assertEqual(r["validation"]["stats"]["materials"], 2)
+            self.assertGreater(r["validation"]["stats"]["material_grounding"], 0.5)
+            st, raw = self.get("/api/download/json?id=" + urllib.parse.quote(pid))
+            self.assertEqual(st, 200)
+            data = json.loads(raw)
+            text = "".join(it["files_text"] + "".join(it["descriptions"])
+                           for it in data["items"])
+            cites = set(re.findall(r"《[^》]+》", text))
+            self.assertTrue(cites)
+            self.assertTrue(cites.issubset({"《ZZ-ITSS-9001 设备巡检管理制度》", "《设备巡检台账》"}))
+            self.assertNotIn("EBJ-ITSS", text)
+            self.assertNotIn("未见指标未达成情况", text)
+            self.assertIn("巡检", text)
 
 
 if __name__ == "__main__":

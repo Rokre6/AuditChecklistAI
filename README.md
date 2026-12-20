@@ -10,15 +10,28 @@
 # 1) 一键跑通完整三步实例（无需浏览器，产出全部结果文件）
 python run_demo.py            # 单模板
 python run_demo.py --all      # 两个模板各跑一遍，验证「适用于任一管理体系审核」
+python run_demo.py --model deepseek-v4.1-flash --folder "D:/体系文件夹"
 
 # 2) 启动 Web 应用（浏览器访问 http://127.0.0.1:8765）
 python app.py
 
-# 3) 运行单元测试（47 项）
+# 3) 运行单元测试（56 项）
 python -m unittest discover -s tests -v
 ```
 
-实验环境：Windows 10/11、Python 3.11、VSCode / TRAE、Git。可选远端 LLM 通过环境变量 `AUDIT_LLM_API_URL` / `AUDIT_LLM_API_KEY` / `AUDIT_LLM_MODEL` 配置，未配置或调用失败自动降级到离线规则引擎。
+实验环境：Windows 10/11、Python 3.11、VSCode / TRAE、Git。第三步可在界面下拉选择大模型；远端模型统一走 OpenAI 兼容端点，用环境变量 `AUDIT_LLM_API_URL` / `AUDIT_LLM_API_KEY` 配置，`AUDIT_LLM_EXTRA_MODELS` 可追加模型。未配置或调用失败自动降级到离线规则引擎，降级原因写进结果与 `trace`。
+
+## 可选模型
+
+| 模型 ID | 说明 |
+| --- | --- |
+| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash |
+| `Qwen-3.8-flash` | 通义千问 3.8 Flash |
+| `hy4-flash` | 腾讯混元 HY4 Flash |
+| `GLM-5.3-flash` | 智谱 GLM 5.3 Flash |
+| `rule-based-offline` | 离线规则引擎（默认，无需密钥，结果可复现） |
+
+模型目录由 `auditcheck/llm/catalog.py` 维护，`GET /api/models` 返回目录与可用状态；`AUDIT_LLM_EXTRA_MODELS=模型A,模型B` 可扩展。选中远端模型时，`OpenAICompatibleProvider` 把该 ID 作为 `model` 字段传给 `/chat/completions`。
 
 ## 三步业务流程
 
@@ -26,7 +39,9 @@ python -m unittest discover -s tests -v
 | --- | --- | --- | --- | --- |
 | ① | 审核员账号 | 管理体系标准、检查表模板 `.docx` | 解析模板生成空白检查表页面，支持逐条手动调整（改要求文字/停用）并确认 | 可交互空白检查表 HTML |
 | ② | 企业账号 | 体系文件夹（选择文件夹或填本机路径） | 一次性导入文件夹内全部材料、自动区分制度/记录并提交，无需逐个上传 | 结构化证据集 |
-| ③ | 系统（LLM） | 上述全部材料 | 证据检索 → 逐条款生成检查表全部内容 → 校验 → 导出 | 已填写 `.docx`、JSON、HTML 展示页、校验报告 |
+| ③ | 系统（可选模型） | ② 导入的体系文件夹材料 + 所选模型 | 文档级/句子级两级检索 → 只依据材料原文逐条生成 → 引用白名单与材料绑定校验 → 导出 | 已填写 `.docx`、JSON、HTML 展示页、校验报告、材料指纹 |
+
+**材料驱动**：生成时先按条款从第二步导入的材料中做 TF-IDF 文档级检索，再按 a)b)c) 子项做句子级检索，每段评估说明摘引材料原文事实句，引用文件与正文严格同源；`ChecklistValidator` 会拦截引用体系文件夹之外文件的结果，并以字符 3-gram 计算「说明与材料原文平均重合度」（示例数据约 82–84%）。
 
 ## 目录结构
 
@@ -43,15 +58,16 @@ AuditChecklistAI/
 │   ├── analyzer.py          # 核心编排：证据检索 -> LLM -> 结构化结果
 │   ├── llm/                 # 可插拔 LLM 策略
 │   │   ├── base.py          #   BaseLLMProvider 抽象
-│   │   ├── rule_based.py    #   离线规则引擎（自实现 TF-IDF 检索 + 写作规范）
-│   │   └── openai_compatible.py  # OpenAI 兼容适配器（自动降级）
+│   │   ├── catalog.py       #   模型目录与 resolve_provider(model)
+│   │   ├── rule_based.py    #   离线规则引擎（两级 TF-IDF 检索 + 材料原文写作）
+│   │   └── openai_compatible.py  # OpenAI 兼容适配器（按所选模型调用）
 │   ├── exporter.py          # ResultExporter：docx / json / html / 校验报告
 │   ├── validator.py         # 填写结果质量校验
 │   ├── workflow.py          # AuditSystem 三步状态机 + 持久化
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 47 项 unittest 用例
+├── tests/                   # 56 项 unittest 用例
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -69,16 +85,17 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 47 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 56 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、两类账号操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 
 ## 设计要点（可复现性）
 
-1. **不依赖密钥或网络**：内置离线规则引擎为默认 LLM 提供方，远端接口异常自动降级并写入 `trace`，评分环境可完整复现。
+1. **不依赖密钥或网络**：内置离线规则引擎为默认 LLM 提供方，第三步仍可选择 4 种远端模型；远端接口异常自动降级并写入 `trace`，评分环境可完整复现。
 2. **不依赖 python-docx**：用 `zipfile + ElementTree` 直接读写 OpenXML，模板格式 100% 保留。
 3. **不依赖前端构建**：Web 界面为内嵌 HTML/JS，标准库 `http.server` 直接托管。
 4. **结合 itss-checklist-filler 工作流**：制度带编号/记录不带编号、Col2 双标签保护、逐条编号体、一段一事、数据带标尺、评估发现统一「满足要求」，全部固化为可测试代码。
+5. **材料驱动、可溯源**：检查表正文只摘引第二步体系文件夹材料原文，引用白名单 + 材料指纹 + 原文重合度三重约束，`results.json` 与展示页均记录本次使用的模型、提供方与材料清单。
 
 ## 远程仓库
 
