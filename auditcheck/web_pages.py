@@ -240,8 +240,9 @@ async function loadModels(){
  sel.innerHTML=j.models.map(m=>"<option value='"+m.id+"'>"+m.name+"（"+m.id+"）"+(m.configured?"":" · 未配置密钥，将自动降级")+"</option>").join("");
  sel.value=j.default;
  document.getElementById("modelInfo").textContent=j.endpoint_configured?
-  ("已配置 OpenAI 兼容端点；所选远端模型将依据第二步材料生成，失败自动降级。端点："+j.api_url):
-  "未配置 AUDIT_LLM_API_URL / AUDIT_LLM_API_KEY：选远端模型会走降级链路，离线规则引擎仍可完整复现。";
+  ("已配置密钥；默认端点：阿里云百炼 OpenAI 兼容（"+j.api_url+"）。推荐选 "+
+   (j.recommended||[]).join(" / ")+"；所选远端模型依据第二步材料生成，失败自动降级。"):
+  "未配置 AUDIT_LLM_API_KEY（或 DASHSCOPE_API_KEY）：选远端模型会走降级链路，离线规则引擎仍可完整复现。默认端点为阿里云百炼。";
  }catch(e){document.getElementById("modelInfo").textContent="模型目录加载失败："+e.message;}}
 async function generate(){try{
  const model=document.getElementById("model").value;

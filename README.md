@@ -14,25 +14,32 @@ python run_demo.py --model deepseek-v4.1-flash --folder "D:/体系文件夹"
 python run_demo.py --standard-pdf "D:/标准.pdf"   # 第一步改用 PDF 标准（文本型，零依赖解析）
 
 # 2) 启动 Web 应用（浏览器访问 http://127.0.0.1:8765）
-python app.py
+set AUDIT_LLM_API_KEY=sk-你的百炼Key   # CMD；Git Bash 用 export DASHSCOPE_API_KEY=sk-...
+python app.py                          # 不设密钥也能用离线引擎完整跑通
 
-# 3) 运行单元测试（107 项）
+# 3) 运行单元测试（112 项）
 python -m unittest discover -s tests -v
 ```
 
-实验环境：Windows 10/11、Python 3.11、VSCode / TRAE、Git。第三步可在界面下拉选择大模型；远端模型统一走 OpenAI 兼容端点，用环境变量 `AUDIT_LLM_API_URL` / `AUDIT_LLM_API_KEY` 配置，`AUDIT_LLM_EXTRA_MODELS` 可追加模型。未配置或调用失败自动降级到离线规则引擎，降级原因写进结果与 `trace`。
+实验环境：Windows 10/11、Python 3.11、VSCode / TRAE、Git。第三步可在界面下拉选择大模型；**默认端点为阿里云百炼 OpenAI 兼容模式**，只需设置 `AUDIT_LLM_API_KEY`（或百炼官方名 `DASHSCOPE_API_KEY`）即可调用真实模型。`AUDIT_LLM_API_URL` 可改其它端点，`AUDIT_LLM_EXTRA_MODELS` 可追加模型。未配置密钥或调用失败自动降级到离线规则引擎，降级原因写进结果与 `trace`。
 
-## 可选模型
+## 可选模型（默认百炼端点）
 
-| 模型 ID | 说明 |
-| --- | --- |
-| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash |
-| `Qwen-3.8-flash` | 通义千问 3.8 Flash |
-| `hy4-flash` | 腾讯混元 HY4 Flash |
-| `GLM-5.3-flash` | 智谱 GLM 5.3 Flash |
-| `rule-based-offline` | 离线规则引擎（默认，无需密钥，结果可复现） |
+**默认端点**：`https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions`（北京地域，OpenAI 兼容模式）。百炼一个端点同时托管 Qwen / DeepSeek / GLM 系列，最适合课程演示。
 
-模型目录由 `auditcheck/llm/catalog.py` 维护，`GET /api/models` 返回目录与可用状态；`AUDIT_LLM_EXTRA_MODELS=模型A,模型B` 可扩展。选中远端模型时，`OpenAICompatibleProvider` 把该 ID 作为 `model` 字段传给 `/chat/completions`。
+| 模型 ID | 说明 | 百炼端点下 |
+| --- | --- | --- |
+| `deepseek-v4.1-flash` | DeepSeek V4.1 Flash（课程指定） | ✅ 真实名一致，推荐 |
+| `qwen3.8-flash` | Qwen 3.8 Flash（百炼真实名） | ✅ 推荐 |
+| `glm-5.3` | GLM 5.3（百炼托管） | ✅ 推荐 |
+| `Qwen-3.8-flash` | 通义千问 3.8 Flash（课程指定 ID） | ⚠ 与真实名大小写/连字符不符，选中会 400 降级 |
+| `hy4-flash` | 腾讯混元 HY4 Flash（课程指定 ID） | ⚠ 百炼未托管，需改端点 |
+| `GLM-5.3-flash` | 智谱 GLM 5.3 Flash（课程指定 ID） | ⚠ 与真实名不符，选中会 400 降级 |
+| `rule-based-offline` | 离线规则引擎（默认，无需密钥，结果可复现） | ✅ 始终可用 |
+
+**只需一个密钥**：`set AUDIT_LLM_API_KEY=sk-你的百炼Key`（CMD）或 `export DASHSCOPE_API_KEY=sk-...`（Git Bash），然后重启 `python app.py`。`/api/models` 的 `endpoint_configured` 变 `true`、`recommended` 给出推荐模型，第三步 `provider` 显示 `openai-compatible:<模型ID>` 即真实调通。
+
+`AUDIT_LLM_API_URL` 可切换到 DeepSeek / 智谱 / 腾讯混元 / 任意 OpenAI 兼容端点；`AUDIT_LLM_EXTRA_MODELS=模型A,模型B` 可扩展下拉。百炼端点会自动附加 `enable_thinking=false`（Qwen3.8 系列默认开启思考，JSON Object 模式需非思考模式），其它端点不附加。模型目录由 `auditcheck/llm/catalog.py` 维护，`GET /api/models` 返回目录、默认端点、推荐模型与可用状态。
 
 ## PDF 标准上传（v1.4）
 
@@ -113,7 +120,7 @@ AuditChecklistAI/
 │   ├── web.py / web_pages.py# Web 路由与前端页面
 ├── templates/               # 两份真实 ITSS 检查表模板（示例输入）
 ├── examples/               # 示例标准与 11 份体系文件/记录
-├── tests/                   # 107 项 unittest 用例（含账号/PDF/暂存/Web API 专项）
+├── tests/                   # 112 项 unittest 用例（含账号/PDF/暂存/百炼端点/Web API 专项）
 ├── docs/                    # 完整开发与使用文档（评分重点）
 │   ├── 01_需求分析.md
 │   ├── 02_总体设计.md
@@ -131,13 +138,13 @@ AuditChecklistAI/
 | [01 需求分析](docs/01_需求分析.md) | 开发背景、功能性/非功能性需求、角色用例、业务流程图 |
 | [02 总体设计](docs/02_总体设计.md) | 分层架构、类图、数据结构选型、状态机、数据流图 |
 | [03 详细设计](docs/03_详细设计.md) | 核心算法与伪代码、API 接口表、OpenXML 处理、LLM 提示词与降级 |
-| [04 测试分析报告](docs/04_测试分析报告.md) | 107 项用例、覆盖矩阵、结果、外部交叉验证 |
+| [04 测试分析报告](docs/04_测试分析报告.md) | 112 项用例、覆盖矩阵、结果、外部交叉验证 |
 | [05 用户手册](docs/05_用户手册.md) | 环境、启动、注册/登录/找回操作步骤、常见问题 |
 | [06 运行实例与反馈更新计划](docs/06_运行实例与反馈更新计划.md) | 具体运行实例、用户反馈、系统更新计划 |
 
 ## 设计要点（可复现性）
 
-1. **不依赖密钥或网络**：内置离线规则引擎为默认 LLM 提供方，第三步仍可选择 4 种远端模型；远端接口异常自动降级并写入 `trace`，评分环境可完整复现。
+1. **不依赖密钥或网络**：内置离线规则引擎为默认 LLM 提供方，第三步仍可选择 4 种远端模型；默认端点为百炼且只需一个 Key 即可切换真实模型，远端接口异常自动降级并写入 `trace`，评分环境可完整复现。
 2. **不依赖 python-docx**：用 `zipfile + ElementTree` 直接读写 OpenXML，模板格式 100% 保留。
 3. **不依赖前端构建**：Web 界面为内嵌 HTML/JS，标准库 `http.server` 直接托管。
 4. **结合 itss-checklist-filler 工作流**：制度带编号/记录不带编号、Col2 双标签保护、逐条编号体、一段一事、数据带标尺、评估发现统一「满足要求」，全部固化为可测试代码。

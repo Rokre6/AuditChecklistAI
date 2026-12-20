@@ -12,21 +12,27 @@
 
 import os
 
-from .openai_compatible import OpenAICompatibleProvider
+from .openai_compatible import (OpenAICompatibleProvider, resolved_api_key,
+                                resolved_api_url)
 from .rule_based import RuleBasedProvider
 
 OFFLINE_MODEL = "rule-based-offline"
+BAILIAN_MODELS = ("deepseek-v4.1-flash", "qwen3.8-flash", "glm-5.3")
 
 # id 即传给 OpenAI 兼容接口的 model 值；offline=True 表示本地可复现引擎
 DEFAULT_MODELS = [
-    {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash",
-     "vendor": "DeepSeek", "offline": False},
-    {"id": "Qwen-3.8-flash", "name": "Qwen 3.8 Flash",
+    {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash（百炼托管，真实名一致）",
+     "vendor": "DeepSeek / 百炼", "offline": False},
+    {"id": "Qwen-3.8-flash", "name": "Qwen 3.8 Flash（课程指定 ID）",
      "vendor": "通义千问", "offline": False},
     {"id": "hy4-flash", "name": "Hunyuan HY4 Flash",
      "vendor": "腾讯混元", "offline": False},
-    {"id": "GLM-5.3-flash", "name": "GLM 5.3 Flash",
+    {"id": "GLM-5.3-flash", "name": "GLM 5.3 Flash（课程指定 ID）",
      "vendor": "智谱 GLM", "offline": False},
+    {"id": "qwen3.8-flash", "name": "Qwen 3.8 Flash（百炼真实名，推荐）",
+     "vendor": "阿里云百炼", "offline": False},
+    {"id": "glm-5.3", "name": "GLM 5.3（百炼托管，推荐）",
+     "vendor": "阿里云百炼", "offline": False},
     {"id": OFFLINE_MODEL, "name": "离线规则引擎（无需密钥，结果可复现）",
      "vendor": "本地", "offline": True},
 ]
@@ -45,12 +51,14 @@ def model_catalog():
         if mid not in known:
             items.append({"id": mid, "name": mid, "vendor": "自定义", "offline": False})
             known.add(mid)
-    configured = bool(os.getenv("AUDIT_LLM_API_URL") and os.getenv("AUDIT_LLM_API_KEY"))
+    url = resolved_api_url()
+    configured = bool(resolved_api_key())
     for m in items:
         m["configured"] = True if m["offline"] else configured
     return {"models": items, "default": OFFLINE_MODEL,
-            "endpoint_configured": configured,
-            "api_url": os.getenv("AUDIT_LLM_API_URL", "")}
+            "endpoint_configured": configured, "api_url": url,
+            "endpoint": "bailian" if "dashscope" in url else "custom",
+            "recommended": list(BAILIAN_MODELS) if "dashscope" in url else []}
 
 
 def is_known_model(model):

@@ -4,6 +4,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -169,6 +170,61 @@ class TestModelCatalog(unittest.TestCase):
         self.assertFalse(is_known_model("../../evil"))
         with self.assertRaises(ValueError):
             resolve_provider("../../evil")
+
+
+class TestBailianEndpoint(unittest.TestCase):
+    """默认端点为阿里云百炼 OpenAI 兼容模式，兼容 DASHSCOPE_API_KEY。"""
+
+    def test_default_endpoint_is_bailian(self):
+        from auditcheck.llm.openai_compatible import DEFAULT_API_URL, resolved_api_url
+        with patch.dict(os.environ, {"AUDIT_LLM_API_URL": "", "AUDIT_LLM_API_KEY": ""}):
+            self.assertEqual(resolved_api_url(), DEFAULT_API_URL)
+            self.assertIn("dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
+                          resolved_api_url())
+            cat = model_catalog()
+            self.assertEqual(cat["endpoint"], "bailian")
+            self.assertFalse(cat["endpoint_configured"])   # 仅差密钥
+            self.assertIn("qwen3.8-flash", cat["recommended"])
+            self.assertIn("deepseek-v4.1-flash", cat["recommended"])
+            self.assertIn("glm-5.3", cat["recommended"])
+
+    def test_dashscope_key_alias(self):
+        from auditcheck.llm.openai_compatible import resolved_api_key
+        with patch.dict(os.environ, {"AUDIT_LLM_API_KEY": "", "DASHSCOPE_API_KEY": "sk-test"}):
+            self.assertEqual(resolved_api_key(), "sk-test")
+            self.assertTrue(OpenAICompatibleProvider().available)
+            self.assertTrue(model_catalog()["endpoint_configured"])
+            self.assertEqual(model_catalog()["api_url"],
+                             "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
+
+    def test_bailian_real_models_in_catalog(self):
+        ids = [m["id"] for m in model_catalog()["models"]]
+        for mid in ("qwen3.8-flash", "glm-5.3", "deepseek-v4.1-flash"):
+            self.assertIn(mid, ids)
+            self.assertTrue(is_known_model(mid))
+            self.assertIsInstance(resolve_provider(mid), OpenAICompatibleProvider)
+
+    @staticmethod
+    def _capture_payload(provider):
+        import json
+        resp = MagicMock()
+        resp.__enter__.return_value.read.return_value = \
+            b'{"choices":[{"message":{"content":"{}"}}]}'
+        with patch("urllib.request.urlopen", return_value=resp) as mock:
+            provider._chat([{"role": "user", "content": "输出 JSON"}])
+            return json.loads(mock.call_args[0][0].data)
+
+    def test_bailian_payload_disables_thinking(self):
+        p = OpenAICompatibleProvider(api_key="sk-test")
+        payload = self._capture_payload(p)
+        self.assertEqual(payload["response_format"], {"type": "json_object"})
+        self.assertFalse(payload["enable_thinking"])
+        self.assertEqual(payload["temperature"], 0.2)
+
+    def test_custom_endpoint_has_no_bailian_only_field(self):
+        p = OpenAICompatibleProvider(api_url="https://example.com/v1/chat/completions",
+                                     api_key="sk-test")
+        self.assertNotIn("enable_thinking", self._capture_payload(p))
 
 
 if __name__ == "__main__":
