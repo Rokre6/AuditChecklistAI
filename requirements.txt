@@ -13,3 +13,10 @@
 #   AUDIT_LLM_API_KEY=<你的密钥>
 #   AUDIT_LLM_MODEL=<未传 model 时的默认模型名>
 #   AUDIT_LLM_EXTRA_MODELS=<自定义模型A,自定义模型B>   # 可选，扩展下拉
+#
+# 账号功能（单一审核员角色，邮箱注册 / 密码 / 验证码 / 找回账号）同样零依赖：
+#   AUDIT_USER_DB=<账号库路径>              # 默认 output/accounts.json
+# 默认演示模式把验证码回显在页面上；配置以下 SMTP 后真实发信：
+#   AUDIT_SMTP_HOST / AUDIT_SMTP_PORT / AUDIT_SMTP_USER / AUDIT_SMTP_PASS
+#   AUDIT_SMTP_FROM / AUDIT_SMTP_SSL
+# 内置演示账号：auditor@demo.local / audit123（首次启动自动创建）

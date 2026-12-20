@@ -15,6 +15,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from auditcheck.accounts import DEMO_EMAIL, DEMO_PASSWORD
 from auditcheck.web import create_server
 from auditcheck.workflow import AuditSystem
 from auditcheck.web import _valid_pid
@@ -36,8 +37,7 @@ class TestWebAPI(unittest.TestCase):
         cls.thread = threading.Thread(target=cls.srv.serve_forever, daemon=True)
         cls.thread.start()
         cls.tpl_b64 = cls.b64file(TPL)
-        cls.a = cls.post("/api/login", {"username": "auditor", "role": "auditor"})[1]["token"]
-        cls.e = cls.post("/api/login", {"username": "company", "role": "enterprise"})[1]["token"]
+        cls.a = cls.post("/api/login", {"email": DEMO_EMAIL, "password": DEMO_PASSWORD})[1]["token"]
 
     @classmethod
     def tearDownClass(cls):
@@ -82,8 +82,17 @@ class TestWebAPI(unittest.TestCase):
 
     def test_02_permission(self):
         self.assertGreaterEqual(self.post("/api/projects", {"name": "x"})[0], 400)
-        self.assertGreaterEqual(self.project(extra={"token": self.e})[0], 400)
+        self.assertGreaterEqual(self.project(extra={"token": "invalid-token"})[0], 400)
         self.assertGreaterEqual(self.post("/api/projects", {"token": self.a, "name": "缺模板"})[0], 400)
+        # 密码错误返回 401，且不再有角色参数
+        st, r = self.post("/api/login", {"email": DEMO_EMAIL, "password": "wrong"})
+        self.assertEqual(st, 401)
+        self.assertIn("邮箱或密码不正确", r["error"])
+        from auditcheck.models import ROLES
+        self.assertEqual(ROLES, ("auditor",))   # 企业角色已删除
+        st, mode = self.get("/api/auth/mode")
+        self.assertEqual(st, 200)
+        self.assertIn("demo_account", json.loads(mode))
 
     def test_03_unique_project_id(self):
         _, j1 = self.project("同名同秒")
@@ -121,18 +130,18 @@ class TestWebAPI(unittest.TestCase):
         _, j = self.project("状态机")
         pid = j["project_id"]
         self.assertGreaterEqual(self.post("/api/step2/evidence",
-                                          {"token": self.e, "project_id": pid, "files": []})[0], 400)
+                                          {"token": self.a, "project_id": pid, "files": []})[0], 400)
         rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
                 for c in self.system.get_project(pid).template.clauses]
         self.assertEqual(self.post("/api/step1/confirm",
                                    {"token": self.a, "project_id": pid, "adjustments": rows})[1]["enabled"], 20)
-        self.assertEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[0], 400)
+        self.assertEqual(self.post("/api/step2/submit", {"token": self.a, "project_id": pid})[0], 400)
         files = [{"name": fn, "base64": self.b64file(os.path.join(ROOT, "examples/docs", fn))}
                  for fn in sorted(os.listdir(os.path.join(ROOT, "examples/docs")))]
         self.assertEqual(self.post("/api/step2/evidence",
-                                   {"token": self.e, "project_id": pid, "files": files})[1]["total"], 11)
-        self.assertEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[1]["state"], "submitted")
-        self.assertGreaterEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[0], 400)
+                                   {"token": self.a, "project_id": pid, "files": files})[1]["total"], 11)
+        self.assertEqual(self.post("/api/step2/submit", {"token": self.a, "project_id": pid})[1]["state"], "submitted")
+        self.assertGreaterEqual(self.post("/api/step2/submit", {"token": self.a, "project_id": pid})[0], 400)
 
     def test_08_generate_download_and_guard(self):
         _, j = self.project("完整流程")
@@ -142,12 +151,12 @@ class TestWebAPI(unittest.TestCase):
         self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
         files = [{"name": fn, "base64": self.b64file(os.path.join(ROOT, "examples/docs", fn))}
                  for fn in sorted(os.listdir(os.path.join(ROOT, "examples/docs")))]
-        self.post("/api/step2/evidence", {"token": self.e, "project_id": pid, "files": files})
-        self.post("/api/step2/submit", {"token": self.e, "project_id": pid})
-        st, r = self.post("/api/step3/generate", {"token": self.e, "project_id": pid})
+        self.post("/api/step2/evidence", {"token": self.a, "project_id": pid, "files": files})
+        self.post("/api/step2/submit", {"token": self.a, "project_id": pid})
+        st, r = self.post("/api/step3/generate", {"token": self.a, "project_id": pid})
         self.assertEqual(st, 200)
         self.assertTrue(r["validation"]["passed"])
-        self.assertGreaterEqual(self.post("/api/step3/generate", {"token": self.e, "project_id": pid})[0], 400)
+        self.assertGreaterEqual(self.post("/api/step3/generate", {"token": self.a, "project_id": pid})[0], 400)
         q = "?id=" + urllib.parse.quote(pid)
         for kind in ("html", "json", "report", "docx"):
             with urllib.request.urlopen(self.base + "/api/download/" + kind + q) as resp:
@@ -167,17 +176,17 @@ class TestWebAPI(unittest.TestCase):
                 for c in self.system.get_project(pid).template.clauses]
         self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
         folder = os.path.join(ROOT, "examples", "docs")
-        st, r = self.post("/api/step2/folder", {"token": self.e, "project_id": pid, "folder": folder})
+        st, r = self.post("/api/step2/folder", {"token": self.a, "project_id": pid, "folder": folder})
         self.assertEqual(st, 200)
         self.assertEqual(r["added"], 11)
         self.assertEqual(r["systems"], 5)
         self.assertEqual(r["records"], 6)
         self.assertEqual(r["state"], "submitted")
         # 已自动提交，重复提交应被状态机拒绝
-        self.assertGreaterEqual(self.post("/api/step2/submit", {"token": self.e, "project_id": pid})[0], 400)
+        self.assertGreaterEqual(self.post("/api/step2/submit", {"token": self.a, "project_id": pid})[0], 400)
         # 非法目录应明确报错
         self.assertGreaterEqual(self.post("/api/step2/folder",
-                                          {"token": self.e, "project_id": pid, "folder": "不存在的目录"})[0], 400)
+                                          {"token": self.a, "project_id": pid, "folder": "不存在的目录"})[0], 400)
 
 
     def test_10_model_selection_api(self):
@@ -195,12 +204,12 @@ class TestWebAPI(unittest.TestCase):
         rows = [{"code": c.code, "enabled": True, "requirement": c.requirement}
                 for c in self.system.get_project(pid).template.clauses]
         self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
-        self.post("/api/step2/folder", {"token": self.e, "project_id": pid,
+        self.post("/api/step2/folder", {"token": self.a, "project_id": pid,
                                         "folder": os.path.join(ROOT, "examples", "docs")})
         self.assertGreaterEqual(self.post("/api/step3/generate",
-                                          {"token": self.e, "project_id": pid, "model": "../../evil"})[0], 400)
+                                          {"token": self.a, "project_id": pid, "model": "../../evil"})[0], 400)
         st, r = self.post("/api/step3/generate",
-                          {"token": self.e, "project_id": pid, "model": "deepseek-v4.1-flash"})
+                          {"token": self.a, "project_id": pid, "model": "deepseek-v4.1-flash"})
         self.assertEqual(st, 200)
         self.assertEqual(r["model"], "deepseek-v4.1-flash")
         self.assertEqual(r["materials"]["count"], 11)
@@ -233,12 +242,12 @@ class TestWebAPI(unittest.TestCase):
                     for c in self.system.get_project(pid).template.clauses]
             self.post("/api/step1/confirm", {"token": self.a, "project_id": pid, "adjustments": rows})
             st, r = self.post("/api/step2/folder",
-                              {"token": self.e, "project_id": pid, "folder": folder})
+                              {"token": self.a, "project_id": pid, "folder": folder})
             self.assertEqual(st, 200)
             self.assertEqual(r["added"], 2)
             self.assertEqual(r["systems"], 1)
             self.assertEqual(r["records"], 1)
-            st, r = self.post("/api/step3/generate", {"token": self.e, "project_id": pid})
+            st, r = self.post("/api/step3/generate", {"token": self.a, "project_id": pid})
             self.assertEqual(st, 200)
             self.assertTrue(r["validation"]["passed"])
             self.assertEqual(r["materials"]["count"], 2)
@@ -255,6 +264,60 @@ class TestWebAPI(unittest.TestCase):
             self.assertNotIn("EBJ-ITSS", text)
             self.assertNotIn("未见指标未达成情况", text)
             self.assertIn("巡检", text)
+
+
+    def test_12_account_flow(self):
+        """邮箱注册 → 密码登录 → 验证码 → 找回账号 → 重置密码 → 退出登录 全链路。"""
+        import uuid
+        email = f"web{uuid.uuid4().hex[:8]}@example.com"
+        st, mode = self.get("/api/auth/mode")
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(mode)["demo_account"]["email"], DEMO_EMAIL)
+        # 非法输入
+        self.assertGreaterEqual(self.post("/api/auth/send-code",
+                                          {"email": "bad", "purpose": "register"})[0], 400)
+        self.assertGreaterEqual(self.post("/api/auth/send-code",
+                                          {"email": email, "purpose": "evil"})[0], 400)
+        # 注册发码（演示模式回显验证码）
+        st, r = self.post("/api/auth/send-code", {"email": email, "purpose": "register"})
+        self.assertEqual(st, 200)
+        code = r["dev_code"]
+        self.assertRegex(code, r"^\d{6}$")
+        self.assertGreaterEqual(self.post("/api/auth/register",
+                                          {"email": email, "password": "Weak1",
+                                           "display_name": "x", "code": code})[0], 400)
+        self.assertGreaterEqual(self.post("/api/auth/register",
+                                          {"email": email, "password": "Regpass123",
+                                           "display_name": "x", "code": "000000"})[0], 400)
+        st, r = self.post("/api/auth/register", {"email": email, "password": "Regpass123",
+                                                  "display_name": "Web审核员", "code": code})
+        self.assertEqual(st, 200)
+        new_token = r["token"]
+        self.assertEqual(r["email"], email)
+        # 注册账号可直接登录并拥有三步全部权限
+        st, r = self.post("/api/login", {"email": email, "password": "Regpass123"})
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(self.post("/api/projects", {"token": "bad", "name": "x"})[0], 400)
+        # 找回账号 + 重置密码
+        st, r = self.post("/api/auth/send-code", {"email": email, "purpose": "recover"})
+        self.assertEqual(st, 200)
+        code2 = r["dev_code"]
+        self.assertGreaterEqual(self.post("/api/auth/recover",
+                                          {"email": email, "code": "000000"})[0], 400)
+        st, r = self.post("/api/auth/recover", {"email": email, "code": code2})
+        self.assertEqual(st, 200)
+        self.assertEqual(r["account"]["email"], email)
+        self.assertTrue(r["can_reset"])
+        self.assertNotIn("password_hash", r["account"])
+        st, r = self.post("/api/auth/reset", {"email": email, "code": code2,
+                                              "password": "Resetpass789"})
+        self.assertEqual(st, 200)
+        self.assertEqual(self.post("/api/login", {"email": email, "password": "Regpass123"})[0], 401)
+        self.assertEqual(self.post("/api/login", {"email": email, "password": "Resetpass789"})[0], 200)
+        # 退出登录后会话失效
+        self.post("/api/auth/logout", {"token": new_token})
+        self.assertGreaterEqual(self.post("/api/step2/evidence",
+                                          {"token": new_token, "project_id": "x", "files": []})[0], 400)
 
 
 if __name__ == "__main__":

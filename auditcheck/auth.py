@@ -1,33 +1,27 @@
 # -*- coding: utf-8 -*-
-"""账号与权限：两类用户（审核员 / 企业），演示用内置账号，接口预留外部认证扩展。"""
+"""认证与会话：邮箱 + 密码登录，安全随机 token 会话（dict 保存，O(1) 查找）。
 
-from .models import ROLE_AUDITOR, ROLE_ENTERPRISE, User
+账号的注册、密码哈希、验证码、找回与重置由 `AccountService` 提供；
+本类只负责「校验凭据 → 签发会话 → 权限守卫」，职责分离。
+"""
 
-DEFAULT_USERS = {
-    "auditor": User("auditor", ROLE_AUDITOR, "审核员"),
-    "company": User("company", ROLE_ENTERPRISE, "企业用户"),
-}
+import secrets
+
+from .accounts import AccountService
+from .models import ROLE_AUDITOR, User
 
 
 class AuthManager:
-    """管理登录会话；会话用 dict 保存（session_id -> User），O(1) 查找。"""
-
-    def __init__(self, users=None):
-        self.users = dict(users or DEFAULT_USERS)
+    def __init__(self, accounts: AccountService = None):
+        self.accounts = accounts or AccountService()
         self.sessions = {}
 
-    def login(self, username, role=None):
-        user = self.users.get(username)
-        if user is None:
-            # 演示环境允许同名自动注册，正式环境应改为查库
-            if role not in (ROLE_AUDITOR, ROLE_ENTERPRISE):
-                return None
-            user = User(username, role)
-            self.users[username] = user
-        if role and user.role != role:
-            return None
-        token = f"sess-{username}-{len(self.sessions) + 1}"
+    def login(self, email, password):
+        acc = self.accounts.authenticate(email, password)
+        user = User(acc.email, ROLE_AUDITOR, acc.display_name)
+        token = "sess-" + secrets.token_urlsafe(24)
         self.sessions[token] = user
+        self.accounts.store.touch_login(acc.email)
         return {"token": token, "user": user}
 
     def current(self, token):

@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from auditcheck.models import (ROLE_AUDITOR, ROLE_ENTERPRISE, AuditProject,
+from auditcheck.models import (ROLE_AUDITOR, ROLES, AuditProject,
                               ChecklistTemplate, Clause, EvidenceDoc, User, domain_of)
 
 
@@ -15,15 +15,17 @@ class TestUser(unittest.TestCase):
     def test_role_validation(self):
         with self.assertRaises(ValueError):
             User("x", "guest")
+        with self.assertRaises(ValueError):
+            User("x", "enterprise")     # 企业角色已删除
+        self.assertEqual(ROLES, (ROLE_AUDITOR,))
 
     def test_permission_matrix(self):
-        a = User("a", ROLE_AUDITOR)
-        e = User("e", ROLE_ENTERPRISE)
-        self.assertTrue(a.can("upload_template"))
-        self.assertFalse(a.can("upload_evidence"))
-        self.assertTrue(e.can("submit_evidence"))
-        self.assertFalse(e.can("confirm_blank"))
-        self.assertTrue(a.can("view_result") and e.can("view_result"))
+        a = User("auditor@demo.local", ROLE_AUDITOR)
+        # 单一审核员角色拥有三步流程全部权限
+        for action in ("upload_template", "upload_standard", "confirm_blank",
+                       "upload_evidence", "submit_evidence", "view_result", "generate"):
+            self.assertTrue(a.can(action), action)
+        self.assertFalse(a.can("unknown_action"))
 
 
 class TestClauseAndEvidence(unittest.TestCase):

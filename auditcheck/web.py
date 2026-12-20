@@ -8,6 +8,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+from .accounts import AccountError, DEMO_EMAIL, DEMO_PASSWORD
 from .llm import model_catalog
 from .readers import DataReader
 from .web_pages import INDEX_HTML
@@ -53,6 +54,10 @@ class AuditWebHandler(BaseHTTPRequestHandler):
             return self._download(pid, kind)
         if u.path == "/api/models":
             return self._send(model_catalog())
+        if u.path == "/api/auth/mode":
+            return self._send({"mode": self.system.auth_mode,
+                               "smtp_configured": self.system.auth_mode == "smtp",
+                               "demo_account": {"email": DEMO_EMAIL, "password": DEMO_PASSWORD}})
         if u.path == "/api/project":
             pid = parse_qs(u.query).get("id", [""])[0]
             if not _valid_pid(pid):
@@ -98,11 +103,28 @@ class AuditWebHandler(BaseHTTPRequestHandler):
             path = urlparse(self.path).path
             s, token = self.system, body.get("token")
             if path == "/api/login":
-                r = s.login(body.get("username"), body.get("role"))
-                if not r:
-                    return self._send({"error": "账号或角色不匹配"}, 401)
+                try:
+                    r = s.login(body.get("email") or body.get("username"), body.get("password", ""))
+                except AccountError as exc:
+                    return self._send({"error": str(exc)}, 401)
                 return self._send({"token": r["token"], "role": r["user"].role,
+                                   "email": r["user"].username,
                                    "display_name": r["user"].display_name})
+            if path == "/api/auth/send-code":
+                return self._send(s.send_code(body.get("email"), body.get("purpose")))
+            if path == "/api/auth/register":
+                r = s.register(body.get("email"), body.get("password"),
+                               body.get("display_name", ""), body.get("code"))
+                return self._send({"token": r["token"], "email": r["user"].username,
+                                   "display_name": r["user"].display_name,
+                                   "role": r["user"].role})
+            if path == "/api/auth/recover":
+                return self._send(s.recover_account(body.get("email"), body.get("code")))
+            if path == "/api/auth/reset":
+                return self._send(s.reset_password(body.get("email"), body.get("code"),
+                                                   body.get("password")))
+            if path == "/api/auth/logout":
+                return self._send({"ok": s.logout(token)})
             if path == "/api/projects":
                 p = s.create_project(token, body.get("name", "审核项目"))
                 # 每个项目独立上传目录 + 文件名 basename，避免跨项目覆盖与目录穿越

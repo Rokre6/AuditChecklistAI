@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from auditcheck.accounts import DEMO_EMAIL, DEMO_PASSWORD
 from auditcheck.blank_generator import BlankChecklistGenerator
 from auditcheck.models import (STATE_BLANK, STATE_COMPLETED, STATE_CONFIRMED,
                               STATE_SUBMITTED, ChecklistItem)
@@ -25,8 +26,7 @@ class TestWorkflow(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.s = AuditSystem(storage_dir=os.path.join(self.tmp.name, "projects"),
                              output_dir=os.path.join(self.tmp.name, "output"))
-        self.a = self.s.login("auditor", "auditor")["token"]
-        self.e = self.s.login("company", "enterprise")["token"]
+        self.a = self.s.login(DEMO_EMAIL, DEMO_PASSWORD)["token"]
         self.payloads = [{"name": fn, "text": DataReader.read_text(os.path.join(DOCS, fn))}
                         for fn in sorted(os.listdir(DOCS)) if fn.endswith(".md")]
 
@@ -38,27 +38,31 @@ class TestWorkflow(unittest.TestCase):
         self.s.step1_upload(self.a, p.id, "标准文本", TPL)
         blank = self.s.step1_generate_blank(self.a, p.id)
         self.s.step1_confirm(self.a, p.id, [])
-        self.s.step2_add_evidence(self.e, p.id, self.payloads)
-        self.s.step2_submit(self.e, p.id)
+        self.s.step2_add_evidence(self.a, p.id, self.payloads)
+        self.s.step2_submit(self.a, p.id)
         return p, blank
 
     def test_permission_denied(self):
+        # 无 token / 会话失效仍被权限守卫拦截
         with self.assertRaises(PermissionError):
-            self.s.create_project(self.e, "非法")
+            self.s.create_project("invalid-token", "非法")
+        from auditcheck.accounts import AccountError
+        with self.assertRaises(AccountError):
+            self.s.login(DEMO_EMAIL, "wrong-password")
 
     def test_state_machine_guard(self):
         p = self.s.create_project(self.a, "测试项目")
         with self.assertRaises(StateError):
-            self.s.step2_submit(self.e, p.id)      # 未确认先提交
+            self.s.step2_submit(self.a, p.id)      # 未确认先提交
         self.s.step1_upload(self.a, p.id, "标准", TPL)
         self.s.step1_generate_blank(self.a, p.id)
         self.assertEqual(self.s.get_project(p.id).state, STATE_BLANK)
         self.s.step1_confirm(self.a, p.id, [])
         self.assertEqual(self.s.get_project(p.id).state, STATE_CONFIRMED)
-        self.s.step2_add_evidence(self.e, p.id, self.payloads)
-        self.s.step2_submit(self.e, p.id)
+        self.s.step2_add_evidence(self.a, p.id, self.payloads)
+        self.s.step2_submit(self.a, p.id)
         self.assertEqual(self.s.get_project(p.id).state, STATE_SUBMITTED)
-        self.s.step3_generate(self.e, p.id)
+        self.s.step3_generate(self.a, p.id)
         self.assertEqual(self.s.get_project(p.id).state, STATE_COMPLETED)
 
     def test_step1_blank_generation(self):
@@ -78,7 +82,7 @@ class TestWorkflow(unittest.TestCase):
 
     def test_step3_generate_and_exports(self):
         p, _ = self._full_run()
-        r = self.s.step3_generate(self.e, p.id)
+        r = self.s.step3_generate(self.a, p.id)
         self.assertEqual(r["stats"]["total"], 20)
         self.assertTrue(r["validation"]["passed"])
         self.assertEqual(len(r["project"].results), 20)
@@ -89,7 +93,7 @@ class TestWorkflow(unittest.TestCase):
 
     def test_exported_docx_readable(self):
         p, _ = self._full_run()
-        r = self.s.step3_generate(self.e, p.id)
+        r = self.s.step3_generate(self.a, p.id)
         path = r["exports"]["docx"]["path"]
         # 复用技能解析器检查导出文件仍是合法 docx 且结构完整
         from auditcheck.readers import DocxTemplateParser
@@ -99,7 +103,7 @@ class TestWorkflow(unittest.TestCase):
 
     def test_validator_detects_errors(self):
         p, _ = self._full_run()
-        self.s.step3_generate(self.e, p.id)
+        self.s.step3_generate(self.a, p.id)
         broken = [ChecklistItem(c.code, "", "", [], "不符合") for c in p.template.enabled_clauses[:3]]
         v = ChecklistValidator(p.template, broken).validate()
         self.assertFalse(v["passed"])

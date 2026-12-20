@@ -2,9 +2,8 @@
 """三步业务流程编排 + 项目持久化（有限状态机）。
 
 created -> blank_generated -> confirmed -> submitted -> completed
-  审核员：上传标准与模板、生成并确认空白检查表
-  企业：上传体系文件与记录、提交
-  系统：LLM 逐条生成、校验、导出
+  审核员（唯一角色，邮箱注册登录）：上传标准与模板、生成并确认空白检查表、
+  选择体系文件夹导入材料并提交、调用 LLM 逐条生成、校验、导出
 """
 
 import base64
@@ -16,6 +15,7 @@ import uuid
 from collections import Counter
 from datetime import datetime
 
+from .accounts import AccountService, AccountStore, resolve_mail_transport
 from .analyzer import ClauseAnalyzer
 from .llm import OFFLINE_MODEL, resolve_provider
 from .auth import AuthManager
@@ -39,18 +39,43 @@ class StateError(RuntimeError):
 class AuditSystem:
     """门面类（Facade）：对外提供三步流程 API，内部组合各模块，低耦合。"""
 
-    def __init__(self, storage_dir="output/projects", output_dir="output"):
-        self.auth = AuthManager()
+    def __init__(self, storage_dir="output/projects", output_dir="output", accounts=None):
+        os.makedirs(storage_dir, exist_ok=True)
+        os.makedirs(output_dir, exist_ok=True)
+        self.accounts = accounts or AccountService(
+            AccountStore(os.path.join(output_dir, "accounts.json")),
+            mail=resolve_mail_transport(),
+        )
+        self.auth = AuthManager(self.accounts)
         self.analyzer = ClauseAnalyzer()
         self.storage_dir = storage_dir
         self.output_dir = output_dir
         self.projects = {}
-        os.makedirs(storage_dir, exist_ok=True)
-        os.makedirs(output_dir, exist_ok=True)
 
     # ------------------------------------------------------------ 账号
-    def login(self, username, role=None):
-        return self.auth.login(username, role)
+    def login(self, email, password):
+        return self.auth.login(email, password)
+
+    def send_code(self, email, purpose):
+        return self.accounts.send_code(email, purpose)
+
+    def register(self, email, password, display_name, code):
+        acc = self.accounts.register(email, password, display_name, code)
+        return self.auth.login(acc.email, password)   # 注册后自动登录
+
+    def recover_account(self, email, code):
+        return self.accounts.recover_account(email, code)
+
+    def reset_password(self, email, code, new_password):
+        self.accounts.reset_password(email, code, new_password)
+        return {"email": email, "ok": True}
+
+    def logout(self, token):
+        return bool(self.auth.logout(token))
+
+    @property
+    def auth_mode(self):
+        return self.accounts.mode
 
     def _require(self, token, action):
         user = self.auth.require(token, action)

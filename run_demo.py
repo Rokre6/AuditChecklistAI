@@ -12,6 +12,7 @@ import argparse
 import os
 import sys
 
+from auditcheck.accounts import DEMO_EMAIL, DEMO_PASSWORD
 from auditcheck.blank_generator import BlankChecklistGenerator
 from auditcheck.readers import DataReader
 from auditcheck.workflow import AuditSystem
@@ -33,18 +34,18 @@ def run_one(system, tpl_rel, label, model=None, folder=None):
         if os.path.isfile(path) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
             payloads.append({"name": fn, "text": DataReader.read_text(path)})
 
-    a = system.login("auditor", "auditor")["token"]
-    e = system.login("company", "enterprise")["token"]
-    p = system.create_project(a, label)
-    system.step1_upload(a, p.id, standard, tpl_path)
-    blank = system.step1_generate_blank(a, p.id)
+    # 只有一个审核员账号：邮箱 + 密码登录（内置演示账号，也可在 Web 端邮箱注册）
+    actor = system.login(DEMO_EMAIL, DEMO_PASSWORD)["token"]
+    p = system.create_project(actor, label)
+    system.step1_upload(actor, p.id, standard, tpl_path)
+    blank = system.step1_generate_blank(actor, p.id)
     # 审核员手动调整示例：补充最后一条条款的要求说明，再确认（停用能力在 Web 界面与单测中覆盖）
     adjustments = [{"code": blank["rows"][-1]["code"], "enabled": True,
                      "requirement": blank["rows"][-1]["requirement"] + "（审核员确认补充：需保留评审记录）"}]
-    system.step1_confirm(a, p.id, adjustments)
-    system.step2_add_evidence(e, p.id, payloads)
-    system.step2_submit(e, p.id)
-    result = system.step3_generate(e, p.id, model)
+    system.step1_confirm(actor, p.id, adjustments)
+    system.step2_add_evidence(actor, p.id, payloads)
+    system.step2_submit(actor, p.id)
+    result = system.step3_generate(actor, p.id, model)
     return blank, result
 
 

@@ -13,8 +13,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime
 
 ROLE_AUDITOR = "auditor"
-ROLE_ENTERPRISE = "enterprise"
-ROLES = (ROLE_AUDITOR, ROLE_ENTERPRISE)
+ROLES = (ROLE_AUDITOR,)          # 系统只保留一种账号类型：审核员
 
 # 三步流程状态机
 STATE_CREATED = "created"            # 已建项目
@@ -37,7 +36,7 @@ def domain_of(clause_code):
 
 @dataclass
 class User:
-    """系统账号：企业账号或审核员账号。"""
+    """系统账号：审核员（唯一角色，通过邮箱注册）。"""
     username: str
     role: str
     display_name: str = ""
@@ -48,13 +47,13 @@ class User:
         self.display_name = self.display_name or self.username
 
     def can(self, action):
-        """权限矩阵：审核员负责第一步，企业负责第二步，第三步由系统调用 LLM。"""
+        """权限矩阵：单一审核员角色拥有三步流程的全部权限（保留矩阵便于后续扩展）。"""
         matrix = {
-            "upload_standard": (ROLE_AUDITOR,),
-            "upload_template": (ROLE_AUDITOR,),
-            "confirm_blank": (ROLE_AUDITOR,),
-            "upload_evidence": (ROLE_ENTERPRISE,),
-            "submit_evidence": (ROLE_ENTERPRISE,),
+            "upload_standard": ROLES,
+            "upload_template": ROLES,
+            "confirm_blank": ROLES,
+            "upload_evidence": ROLES,
+            "submit_evidence": ROLES,
             "view_result": ROLES,
             "generate": ROLES,
         }
