@@ -1,0 +1,129 @@
+# -*- coding: utf-8 -*-
+"""轻量 Web 应用：基于标准库 http.server，零框架依赖，VSCode 可直接断点调试。"""
+
+import base64
+import json
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+from .blank_generator import BlankChecklistGenerator
+from .web_pages import INDEX_HTML
+from .workflow import AuditSystem
+
+CONTENT_TYPES = {
+    "html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8",
+    "report": "text/markdown; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+
+class AuditWebHandler(BaseHTTPRequestHandler):
+    system = None
+
+    def _send(self, obj, status=200, content_type="application/json; charset=utf-8"):
+        data = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        if isinstance(obj, dict):
+            data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length", 0))
+        return json.loads(self.rfile.read(n).decode("utf-8")) if n else {}
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path == "/":
+            return self._send(INDEX_HTML.encode("utf-8"), content_type="text/html; charset=utf-8")
+        if u.path.startswith("/api/download/"):
+            kind = u.path.rsplit("/", 1)[-1]
+            pid = parse_qs(u.query).get("id", [""])[0]
+            return self._download(pid, kind)
+        if u.path == "/api/project":
+            pid = parse_qs(u.query).get("id", [""])[0]
+            try:
+                p = self.system.get_project(pid)
+                return self._send({"id": p.id, "state": p.state, "name": p.name,
+                                  "clauses": len(p.template.clauses),
+                                  "enabled": len(p.template.enabled_clauses),
+                                  "evidence": len(p.evidence), "results": len(p.results),
+                                  "trace": p.trace[-5:]})
+            except Exception as exc:
+                return self._send({"error": str(exc)}, 400)
+        self._send({"error": "not found"}, 404)
+
+    def _download(self, pid, kind):
+        names = {"docx": "filled_checklist.docx", "json": "results.json",
+                "html": "results.html", "report": "validation_report.md"}
+        if kind not in names or not pid:
+            return self._send({"error": "bad download request"}, 400)
+        path = os.path.join(self.system.output_dir, pid, names[kind])
+        if not os.path.exists(path):
+            return self._send({"error": f"文件尚未生成：{path}"}, 404)
+        with open(path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", CONTENT_TYPES[kind])
+        if kind in ("docx", "json", "report"):
+            self.send_header("Content-Disposition", f'attachment; filename="{names[kind]}"')
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        try:
+            body = self._body()
+            path = urlparse(self.path).path
+            s, token = self.system, body.get("token")
+            if path == "/api/login":
+                r = s.login(body.get("username"), body.get("role"))
+                if not r:
+                    return self._send({"error": "账号或角色不匹配"}, 401)
+                return self._send({"token": r["token"], "role": r["user"].role,
+                                   "display_name": r["user"].display_name})
+            if path == "/api/projects":
+                updir = os.path.join(s.output_dir, "uploads")
+                os.makedirs(updir, exist_ok=True)
+                name = body.get("template_name", "template.docx")
+                tpl_path = os.path.join(updir, name)
+                with open(tpl_path, "wb") as f:
+                    f.write(base64.b64decode(body["template_b64"]))
+                p = s.create_project(token, body.get("name", "审核项目"))
+                s.step1_upload(token, p.id, body.get("standard_text", ""), tpl_path)
+                blank = s.step1_generate_blank(token, p.id)
+                return self._send({"project_id": p.id, "total": blank["total"],
+                                   "enabled": blank["enabled"], "blank_html": p.blank_html})
+            if path == "/api/step1/confirm":
+                p = s.step1_confirm(token, body["project_id"], body.get("adjustments", []))
+                return self._send({"state": p.state, "enabled": len(p.template.enabled_clauses)})
+            if path == "/api/step2/evidence":
+                added = s.step2_add_evidence(token, body["project_id"], body.get("files", []))
+                p = s.get_project(body["project_id"])
+                return self._send({"added": len(added), "total": len(p.evidence),
+                                   "systems": sum(1 for d in p.evidence if d.kind == "制度"),
+                                   "records": sum(1 for d in p.evidence if d.kind == "记录")})
+            if path == "/api/step2/submit":
+                p = s.step2_submit(token, body["project_id"])
+                return self._send({"state": p.state, "evidence": len(p.evidence)})
+            if path == "/api/step3/generate":
+                r = s.step3_generate(token, body["project_id"])
+                return self._send({
+                    "state": r["project"].state, "stats": r["stats"],
+                    "degradations": r["degradations"], "validation": r["validation"],
+                    "provider": s.analyzer.provider.name, "outdir": r["outdir"],
+                })
+            return self._send({"error": "not found"}, 404)
+        except Exception as exc:
+            return self._send({"error": f"{type(exc).__name__}: {exc}"}, 400)
+
+    def log_message(self, fmt, *args):
+        pass  # 静默访问日志，便于演示截图
+
+
+def create_server(host="127.0.0.1", port=8765, system=None):
+    handler = type("BoundHandler", (AuditWebHandler,), {"system": system or AuditSystem()})
+    return ThreadingHTTPServer((host, port), handler), handler.system

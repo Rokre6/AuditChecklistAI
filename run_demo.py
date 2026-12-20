@@ -1,0 +1,74 @@
+# -*- coding: utf-8 -*-
+"""一键运行实例（无需浏览器）：完整跑通三步流程并产出全部结果文件。
+
+    python run_demo.py            # 用第一个模板跑一遍
+    python run_demo.py --all      # 两个模板各跑一遍，验证「适用于任一管理体系审核」
+产出：output/<项目ID>/{filled_checklist.docx, results.json, results.html, validation_report.md}
+"""
+
+import argparse
+import os
+import sys
+
+from auditcheck.blank_generator import BlankChecklistGenerator
+from auditcheck.readers import DataReader
+from auditcheck.workflow import AuditSystem
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+TEMPLATES = [
+    "templates/ITSS检查表(能力、质量、应急、交付、技术）.docx",
+    "templates/ITSS检查表(人员、过程、资源).docx",
+]
+
+
+def run_one(system, tpl_rel, label):
+    tpl_path = os.path.join(ROOT, tpl_rel)
+    standard = DataReader.read_text(os.path.join(ROOT, "examples/standard.md"))
+    payloads = []
+    folder = os.path.join(ROOT, "examples/docs")
+    for fn in sorted(os.listdir(folder)):
+        path = os.path.join(folder, fn)
+        if os.path.isfile(path) and os.path.splitext(fn)[1].lower() in DataReader.SUPPORTED:
+            payloads.append({"name": fn, "text": DataReader.read_text(path)})
+
+    a = system.login("auditor", "auditor")["token"]
+    e = system.login("company", "enterprise")["token"]
+    p = system.create_project(a, label)
+    system.step1_upload(a, p.id, standard, tpl_path)
+    blank = system.step1_generate_blank(a, p.id)
+    # 审核员手动调整示例：补充最后一条条款的要求说明，再确认（停用能力在 Web 界面与单测中覆盖）
+    adjustments = [{"code": blank["rows"][-1]["code"], "enabled": True,
+                     "requirement": blank["rows"][-1]["requirement"] + "（审核员确认补充：需保留评审记录）"}]
+    system.step1_confirm(a, p.id, adjustments)
+    system.step2_add_evidence(e, p.id, payloads)
+    system.step2_submit(e, p.id)
+    result = system.step3_generate(e, p.id)
+    return blank, result
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--all", action="store_true", help="两个模板各跑一遍")
+    args = ap.parse_args()
+    system = AuditSystem(storage_dir=os.path.join(ROOT, "output/projects"),
+                         output_dir=os.path.join(ROOT, "output"))
+    tpls = TEMPLATES if args.all else TEMPLATES[:1]
+    for i, tpl in enumerate(tpls, 1):
+        label = f"演示项目{i}-{os.path.basename(tpl)[:12]}"
+        blank, r = run_one(system, tpl, label)
+        v = r["validation"]
+        print(f"\n=== {label} ===")
+        print(f"模板条款：{blank['total']} 条，确认后启用：{len(r['project'].template.enabled_clauses)} 条")
+        print(f"企业材料：{len(r['project'].evidence)} 份")
+        print(f"生成结果：{r['stats']['total']} 条（离线 {r['stats']['offline']} / 降级 {r['stats']['fallback']}）")
+        print(f"校验：{'通过' if v['passed'] else '未通过'}，硬错误 {len(v['hard'])}，提示 {len(v['warn'])}")
+        for x in v["hard"][:5]:
+            print("  硬错误：", x)
+        print("产出目录：", r["outdir"])
+        for k, v2 in r["exports"].items():
+            print(f"  {k}: {v2 if isinstance(v2, str) else v2.get('path', '')}")
+    print("\n完成。可用 python app.py 启动 Web 界面查看同样的三步流程。")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
