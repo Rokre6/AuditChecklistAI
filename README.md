@@ -82,4 +82,6 @@ AuditChecklistAI/
 
 ## 远程仓库
 
-推送命令与可访问 URL 见 [05 用户手册](docs/05_用户手册.md) 的版本管理章节；本仓库采用 `main` 分支，提交历史按功能模块分阶段组织。
+**可访问 URL**：https://github.com/Rokre6/AuditChecklistAI
+
+本仓库采用 `main` 分支，共 9 次语义化提交（初始化 → 模型与解析 → 空白检查表 → LLM 核心算法 → 导出/校验/流程 → Web 与实例 → 38 项单测 → 模板与示例数据 → 完整文档），可用 `git log --oneline` 查看设计演进。后续改动执行 `git add -A && git commit -m "..." && git push` 即可。
